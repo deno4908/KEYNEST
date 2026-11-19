@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { ShieldCheck, Smartphone } from "lucide-react";
+import { ArrowRight, LoaderCircle, LogOut, ShieldCheck, Smartphone } from "lucide-react";
 import "./two-factor.css";
 import { api, post } from "./api";
 import { Modal, useStore } from "./App";
@@ -93,11 +93,11 @@ export function TwoFactor({ challenge = false }: { challenge?: boolean }) {
   }
   if (challenge)
     return (
-      <Modal title="Xác thực hai bước" close={() => void cancelChallenge()} className="mfa-challenge-dialog">
-        <VerificationCard kind="authenticator" stage={status && !status.required ? 'success' : busy ? 'verifying' : status ? 'sent' : 'loading'}
+      <Modal title={<><ShieldCheck size={16} aria-hidden="true" />Xác thực hai bước</>} close={() => void cancelChallenge()} className="mfa-challenge-dialog">
+        <VerificationCard compact kind="authenticator" stage={status && !status.required ? 'success' : busy ? 'verifying' : status ? 'sent' : 'loading'}
           title={status && !status.required ? 'Bạn đã được xác minh' : 'Xác minh đó là bạn'}
           description={status && !status.required ? 'Phiên đăng nhập đã sẵn sàng. Tiếp tục để truy cập tài khoản của bạn.' : 'Mở ứng dụng Authenticator và nhập mã xác thực để tiếp tục đăng nhập.'}
-          footer={<button type="button" disabled={busy} onClick={() => void cancelChallenge()}>Đăng nhập bằng tài khoản khác</button>}>
+          footer={<button type="button" disabled={busy} onClick={() => void cancelChallenge()}><LogOut size={14} aria-hidden="true" />Đăng nhập bằng tài khoản khác</button>}>
           {!status && !error && (
             <p role="status" className="mfa-login-description">
               Đang kiểm tra phiên đăng nhập…
@@ -134,6 +134,7 @@ export function TwoFactor({ challenge = false }: { challenge?: boolean }) {
                 </label>
               ) : (
                 <div className="mfa-login-device">
+                  <Smartphone size={16} aria-hidden="true" />
                   Ứng dụng Authenticator
                 </div>
               )}
@@ -176,6 +177,7 @@ export function TwoFactor({ challenge = false }: { challenge?: boolean }) {
                 disabled={busy || code.length !== 6 || !factor}
               >
                 {busy ? "Đang xác minh…" : "Xác minh và tiếp tục"}
+                {busy ? <LoaderCircle className="verification-spinner" size={16} aria-hidden="true" /> : <ArrowRight size={16} aria-hidden="true" />}
               </button>
             </form>
           )}

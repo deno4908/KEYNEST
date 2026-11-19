@@ -1,9 +1,11 @@
 node_modules/
+__pycache__/
 dist/
 .env
 .env.*
 !.env.example
 .data/
+/supabase/.temp/
 *.log
 *.tsbuildinfo
 test-results/
@@ -12,6 +14,9 @@ playwright-report/
 *.pem
 *.key
 *.ppk
+*.agekey
+*.tar.age
+*.tar.keys
 
 # Local reports, previews and secondary documentation. README is the public guide.
 *.md

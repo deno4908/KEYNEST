@@ -42,6 +42,14 @@ jobs:
         run: |
           bash -n deploy/release.sh
           bash deploy/test-release-paths.sh
+      - name: Validate database backup scripts
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y age shellcheck
+          for script in deploy/backup/*.sh; do bash -n "$script"; done
+          shellcheck deploy/backup/*.sh
+          bash deploy/backup/test-backup.sh
+          python3 -m unittest discover -s tests -p test_backup_decrypt.py
       - name: Package runtime (no credentials or node_modules)
         run: |
           printf '%s\n' "$GITHUB_SHA" > dist/release.txt

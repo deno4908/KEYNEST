@@ -434,14 +434,166 @@ PGlite mô phỏng `auth.users`/`auth.uid()`, không thay kiểm thử Auth/Stor
 
 Cần ba nhóm riêng: **database có dữ liệu**, **tệp Storage**, **khóa mã hóa/cấu hình**. `database.sql` chỉ tái tạo cấu trúc, không chứa đơn/người dùng/ảnh production.
 
-Repo chưa có workflow backup hàng ngày hoàn chỉnh lên R2. Nếu triển khai Actions + R2: bucket private riêng, credentials giới hạn, mã hóa bản sao trước upload, chính sách lưu/xóa và cảnh báo thất bại. Không đặt dump/key trong artifact/log công khai. Kiểm tra backup/retention gói Supabase thực tế trên Dashboard/tài liệu tại thời điểm dùng.
+Bộ mã tại [deploy/backup](deploy/backup/) chạy trên VPS Ubuntu/Debian bằng `systemd`, xuất toàn bộ database PostgreSQL **không lọc schema/bảng**, xuất role không kèm mật khẩu, mã hóa bằng `age`, tải lên Google Drive qua `rclone`. Timer đặt **03:00 hằng ngày, múi giờ `Asia/Ho_Chi_Minh`**, kể cả khi VPS dùng UTC. `Persistent=true` cho phép chạy bù một lượt khi VPS hoạt động lại sau giờ đã lỡ. Lịch hẹn không đảm bảo VPS/mạng luôn sẵn sàng.
 
-1. Xuất schema/dữ liệu bằng công cụ phù hợp Supabase, gồm dữ liệu Auth nếu phục hồi tài khoản yêu cầu; ghi phiên bản code/SQL đã áp dụng.
-2. Sao chép **byte tệp** Storage và thông tin bucket/path. Backup metadata Storage không chứa nội dung ảnh.
-3. Giữ bản riêng an toàn của `INVENTORY_ENCRYPTION_KEY`, `.env`, cấu hình SMTP/provider. Không sinh khóa mới cho DB cũ; mất khóa có thể mất khả năng đọc hàng mã hóa.
-4. Kiểm tra checksum, thời điểm, khả năng đọc. Mức mất dữ liệu phụ thuộc khoảng cách giữa các lần backup thành công, không chỉ lịch dự kiến.
-5. Định kỳ restore vào môi trường tách biệt với schema khớp backup; không bootstrap chồng dump đã có schema. Khôi phục tệp/khóa, kiểm tra số bản ghi, login, ảnh và giải mã mẫu; chặn webhook/email/thu tiền thật ở môi trường thử.
-6. Ghi thời gian/sai lệch/kết quả. Chỉ công nhận khả năng phục hồi sau diễn tập thành công, không chỉ thấy file backup.
+Script không tự bỏ qua bảng thiếu quyền. Bất kỳ lỗi dump, role, giải mã cấu trúc archive, upload hoặc SHA-256 đều làm lượt backup thất bại. Mỗi thư mục Drive chỉ được công nhận hoàn tất khi có `COMPLETE.json`, sau khi tải lại bản mã để so SHA-256. Bước này kiểm tra file, chưa phải diễn tập restore database. Giữ bản mã cục bộ 7 ngày và không tự xóa bản trên Drive; theo dõi dung lượng Drive và lần thành công gần nhất. Lỗi được ghi vào journal và `last-failure.json`; chưa cấu hình gửi cảnh báo email/Telegram.
+
+**1. Cài công cụ trên VPS.** Trong Supabase SQL Editor chạy `show server_version;` để biết phiên bản chính, ví dụ 17. Cài client cùng phiên bản; không cài một PostgreSQL server mới trên VPS chỉ để backup.
+
+Các lệnh `sudo`, `apt-get`, `systemctl` và `rclone config` bên dưới chạy trong SSH trên VPS. Lệnh PowerShell/SCP và bước cấp quyền Google bằng trình duyệt chạy trên máy Windows. Nếu đang mắc ở link OAuth cũ, nhấn Ctrl+C trước khi nâng cấp rclone. Không cần xóa database hoặc xóa khóa/cấu hình đã nhập để làm lại.
+
+```bash
+sudo apt-get update
+sudo apt-get install -y age rclone python3 util-linux ca-certificates curl tzdata postgresql-common
+# Bản rclone trong apt có thể quá cũ cho Google OAuth; cập nhật bản stable chính thức:
+curl -fsSL https://rclone.org/install.sh | sudo bash
+hash -r
+rclone version
+# Thêm kho chính thức PostgreSQL nếu apt chưa có client cần dùng:
+sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh
+sudo apt-get update
+sudo apt-get install -y postgresql-client-17
+```
+
+Chỉ dùng phiên bản chính: SQL trả `17.11` thì vẫn dùng `17`, không dùng `17.11` trong tên gói hoặc đối số installer. Kho PostgreSQL chính thức: https://www.postgresql.org/download/linux/ubuntu/ . Dùng rclone stable hiện tại từ https://rclone.org/install/ ; installer từ chối bản dưới 1.60 vì có thể gặp luồng OAuth OOB đã bị Google chặn. Trên VPS có repo, chạy từ thư mục gốc; hoặc chép riêng cả thư mục `deploy/backup` sang VPS rồi chạy `install.sh` tại đó:
+
+```bash
+sudo bash deploy/backup/install.sh 17
+sudo /usr/local/lib/keynest-backup/configure-db.sh
+```
+
+Nếu dùng gói ZIP thay cho repo, chép `keynest-backup-vps.zip` lên `/root/` bằng SCP/SFTP. Trên VPS chạy `sudo unzip -o /root/keynest-backup-vps.zip -d /root/keynest-backup-setup`, rồi `sudo bash /root/keynest-backup-setup/install.sh 17`. Gói `unzip` có thể cài bằng `sudo apt-get install -y unzip`. Chạy lại installer cập nhật mã nhưng giữ nguyên cấu hình đã có trong `/etc/keynest-backup` và token trong `/var/lib/keynest-backup/rclone.conf`.
+
+Trình cấu hình hỏi host, port, database, user và mật khẩu. Lấy từ Supabase → Connect → **Session pooler, port 5432**; user thường là `postgres.PROJECT_REF`. Có thể dùng direct connection nếu VPS hỗ trợ IPv6. Mật khẩu nhập ẩn và được escape theo `.pgpass`, không đưa vào dòng lệnh/lịch sử shell. Không dùng transaction pooler port 6543 cho bộ backup này. Installer giữ nguyên cấu hình có sẵn, tạo user hệ thống riêng và chưa bật timer.
+
+Trong Connect chọn Direct/Connection string, đổi Method/Connection method sang Session pooler. Chỉ nhập hostname ở ô Host, không có `https://`, `:5432` hay `/postgres`. Với chuỗi `postgresql://postgres.PROJECT_REF:[YOUR-PASSWORD]@POOLER_HOST:5432/postgres`, host là `POOLER_HOST`, user là `postgres.PROJECT_REF`, database là `postgres`; mật khẩu là mật khẩu database, không nhập nguyên chữ `[YOUR-PASSWORD]`. Nếu quên, đặt lại ở Supabase → Database → Settings → Database password rồi chạy lại `configure-db.sh`.
+
+**2. Tạo khóa mã hóa.** Lần đầu chạy:
+
+```bash
+sudo install -d -m 700 /root/keynest-backup-keys
+if ! sudo test -e /root/keynest-backup-keys/recovery.agekey; then
+  sudo sh -c 'umask 077; age-keygen -o /root/keynest-backup-keys/recovery.agekey'
+fi
+sudo age-keygen -y /root/keynest-backup-keys/recovery.agekey
+sudo nano /etc/keynest-backup/backup.conf
+```
+
+Dán **public key** `age1...` vào `AGE_RECIPIENT`. Giữ `RCLONE_DEST=gdrive:KEYNEST-Backups/database` hoặc chọn thư mục riêng. Chép private key `recovery.agekey` ra nơi cất giữ độc lập với VPS; không đưa private key vào repo, Drive backup hay chat. Public key có thể nằm trên VPS để mã hóa tự động; private key cần lúc khôi phục. Không tạo đè/đổi khóa trước khi lưu khóa mở các bản đã có. Cất riêng `INVENTORY_ENCRYPTION_KEY` hiện tại của KEYNEST và cấu hình dịch vụ; khóa `age` không thay khóa mã hóa hàng của ứng dụng.
+
+**3. Kết nối Google Drive một lần.** Tạo OAuth client riêng trước theo https://rclone.org/drive/#making-your-own-client-id ; client dùng chung của rclone đang bị ngừng hỗ trợ trong năm 2026, không dựa vào việc để trống Client ID/secret. Thực hiện trong trình duyệt trên Windows:
+
+1. Mở https://console.cloud.google.com/ bằng tài khoản quản trị Google của bạn. Chọn bộ chọn project trên thanh trên cùng → New project, đặt tên `KEYNEST Backup` → Create, sau đó chọn đúng project đó.
+2. Mở APIs & Services → Library, tìm **Google Drive API** → Enable.
+3. Mở Google Auth Platform → Branding → Get started nếu chưa cấu hình. App name: `KEYNEST Backup`; User support email và Contact email: email của bạn. Gmail cá nhân chọn Audience **External**, đồng ý điều khoản được yêu cầu và Create.
+4. Mở Data Access → Add or remove scopes. Thêm `https://www.googleapis.com/auth/drive.file`, chọn Update/Save. Đây là quyền dùng cho thư mục/file backup do rclone tạo.
+5. Mở Clients → Create client → Application type **Desktop app**, tên `KEYNEST Backup VPS` → Create. Lưu Client ID và Client secret; hai giá trị này được nhập ở prompt của rclone. Không nhập một OAuth client loại Web application vào bước này.
+6. Mở Audience. Nếu còn Testing, thêm email tài khoản Drive cần dùng vào Test users để thử đăng nhập. Với backup hằng ngày lâu dài, chuyển Publishing status sang **In production** trước khi cấp token cuối cùng; quyền Drive khi để Testing có thể hết hạn sau 7 ngày. Hoàn thành thông tin Branding mà Google yêu cầu để Publish. Nếu Console yêu cầu trang chủ/chính sách bảo mật/domain, cung cấp các trang và domain do bạn quản lý; không dùng URL mẫu.
+
+Không gửi Client secret/token vào chat và không lưu trong repo. Nếu máy cần đăng nhập Google có màn hình cảnh báo ứng dụng chưa xác minh, kiểm tra đúng OAuth app do chính bạn tạo và tài khoản dự định cấp quyền; không xác nhận cho một app không nhận ra.
+
+**Cách A — mở link trên Windows bằng SSH tunnel, không cài rclone trên Windows.** Dùng rclone mới trên VPS và OAuth client Desktop app đã tạo. Trong PowerShell Windows mở phiên SSH mới có chuyển tiếp cổng (thay IP_VPS và user/port SSH nếu cần):
+
+```powershell
+ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:53682:127.0.0.1:53682 root@IP_VPS
+```
+
+Giữ cửa sổ này mở. Sau khi SSH đăng nhập, chạy lệnh cấu hình rclone ngay trong phiên đó:
+
+```bash
+sudo -u keynest-backup -H rclone --config /var/lib/keynest-backup/rclone.conf config
+```
+
+Chọn new remote, tên **`gdrive`**, storage **`drive`**; nếu remote đã tồn tại thì chọn Edit. Điền Client ID/secret của OAuth client Desktop app vừa tạo. Chọn scope **`drive.file`** để thao tác các tệp do ứng dụng tạo. Để các trường khác mặc định; Shared Drive chọn No nếu dùng My Drive cá nhân. Với cách A, câu hỏi dùng browser/auto config chọn **Yes**. Rclone hiện link `http://127.0.0.1:53682/auth?...`; sao chép nguyên link thật vào trình duyệt Windows trong khi phiên SSH vẫn mở. Đăng nhập/cấp quyền Google xong, token tự trở về rclone trên VPS, không cần chép token thủ công. Xác nhận Keep this remote → Yes và Quit. Không mở port 53682 công khai trên VPS; kết nối đi qua SSH. Nếu port SSH khác 22, thêm `-p PORT` vào lệnh SSH. Đây là cách SSH Tunnel trong https://rclone.org/remote_setup/#configuring-using-ssh-tunnel .
+
+Các câu hỏi rclone: root_folder_id để trống; service_account_file để trống; advanced config chọn No; nếu hỏi thay token cũ thì chọn Yes; Shared Drive chọn No cho Drive cá nhân; cuối cùng Keep this remote chọn Yes rồi Quit. Số thứ tự storage/scope thay đổi theo bản rclone, nên nhập `drive` và `drive.file` trực tiếp thay vì nhớ số. Nếu VPS đưa link chứa `urn:ietf:wg:oauth:2.0:oob` thì Ctrl+C, nâng cấp rclone rồi cấu hình lại. Không đặt mật khẩu mã hóa riêng cho `rclone.conf` nếu chưa cấu hình cơ chế mở khóa không tương tác.
+
+**Cách B — dùng rclone authorize nếu không dùng SSH tunnel.** Với cách B, browser/auto config trên VPS chọn **No**. Chạy đúng lệnh `rclone authorize ...` mà VPS hiển thị trên máy có trình duyệt, đăng nhập Google và dán token trở lại VPS tại `config_token>`. Windows có thể tải `rclone.exe` từ https://rclone.org/downloads/ ; nên dùng cùng phiên bản với VPS. Token chỉ nhập vào rclone, không dán vào chat. Tải bản Windows Intel/AMD 64-bit, giải nén, đặt `rclone.exe` tại `%USERPROFILE%\Tools\rclone\rclone.exe`. Trong PowerShell kiểm tra:
+
+```powershell
+& "$env:USERPROFILE\Tools\rclone\rclone.exe" version
+```
+
+Khi VPS hiện `rclone authorize "drive" "CHUOI_CONFIG"`, chạy cùng các đối số đó trong PowerShell nhưng thay tên chương trình bằng đường dẫn executable:
+
+```powershell
+& "$env:USERPROFILE\Tools\rclone\rclone.exe" authorize "drive" "CHUOI_CONFIG_VPS_HIEN_THI"
+```
+
+`CHUOI_CONFIG_VPS_HIEN_THI` là chỗ giữ chỗ phải thay bằng toàn bộ chuỗi thật VPS cung cấp, không tự bỏ/cắt chuỗi đó. Windows mở trình duyệt Google; cấp quyền bằng tài khoản Drive muốn lưu backup. Sau khi thành công, PowerShell in khối token giữa các dòng hướng dẫn; chỉ dán khối token vào `config_token>` trên VPS, không dán cả log và không đăng token lên mạng. Nếu VPS hiển thị lệnh với dạng đối số khác, giữ đúng tất cả đối số VPS yêu cầu.
+
+```bash
+sudo chmod 600 /var/lib/keynest-backup/rclone.conf
+sudo chown keynest-backup:keynest-backup /var/lib/keynest-backup/rclone.conf
+```
+
+**4. Chạy thử trước khi bật lịch.**
+
+```bash
+sudo systemctl start keynest-backup.service
+sudo journalctl -u keynest-backup.service -n 100 --no-pager
+sudo cat /var/lib/keynest-backup/last-success.json
+```
+
+Chỉ tiếp tục nếu service kết thúc thành công và `last-success.json` có thời điểm mới, `download_verified: true`. Trên Drive xuất hiện `KEYNEST-Backups/database/keynest-db-.../backup.tar.age` và `COMPLETE.json`. Không lấy một `last-success.json` từ lượt cũ để kết luận lượt mới thành công. Nếu có `permission denied`, sửa quyền/xác định giới hạn managed schema trước, không thêm exclude để làm file backup trông như đầy đủ.
+
+**5. Bật lịch 03:00 giờ Việt Nam.**
+
+```bash
+sudo systemctl enable --now keynest-backup.timer
+systemctl list-timers --all keynest-backup.timer
+systemd-analyze calendar '*-*-* 03:00:00 Asia/Ho_Chi_Minh'
+```
+
+Không cần đổi múi giờ hệ thống. Lệnh `list-timers` có thể hiển thị UTC theo VPS; biểu thức timer vẫn định nghĩa giờ Việt Nam. Dừng lịch bằng `sudo systemctl disable --now keynest-backup.timer`. Script có khóa chống hai lượt chạy đồng thời. Đọc nhật ký và thời điểm `last-success.json` thường xuyên; backup hằng ngày có thể mất khoảng một ngày dữ liệu nếu sự cố xảy ra trước lượt kế tiếp, và lâu hơn nếu các lượt đã thất bại.
+
+**6. Tải về và kiểm tra khôi phục.** Trên máy quản trị có private key và quyền Drive, tải thư mục một lượt **có `COMPLETE.json`**. Trên VPS có thể dùng:
+
+```bash
+sudo install -d -o keynest-backup -g keynest-backup -m 700 /var/lib/keynest-backup/restore-download
+# Thay RUN_ID bằng tên thư mục lượt backup đã chọn.
+sudo -u keynest-backup -H rclone copy 'gdrive:KEYNEST-Backups/database/RUN_ID' /var/lib/keynest-backup/restore-download \
+  --config /var/lib/keynest-backup/rclone.conf
+sudo install -d -m 700 /root/keynest-restore-check
+sudo cp /var/lib/keynest-backup/restore-download/backup.tar.age /var/lib/keynest-backup/restore-download/COMPLETE.json /root/keynest-restore-check/
+sudo -i
+cd /root/keynest-restore-check
+python3 - <<'PY'
+import hashlib, json
+with open('COMPLETE.json', encoding='utf-8') as f:
+    expected = json.load(f)['sha256']
+h = hashlib.sha256()
+with open('backup.tar.age', 'rb') as f:
+    for chunk in iter(lambda: f.read(1024 * 1024), b''):
+        h.update(chunk)
+assert h.hexdigest() == expected, 'Encrypted archive checksum mismatch'
+print('Encrypted archive checksum OK')
+PY
+mkdir -m 700 extracted
+set -o pipefail
+age --decrypt -i /root/keynest-backup-keys/recovery.agekey backup.tar.age | tar -xf - -C extracted
+cd extracted
+sha256sum -c SHA256SUMS
+/usr/lib/postgresql/17/bin/pg_restore --list database.dump
+exit
+```
+
+Để xem dữ liệu trong bản dump dưới dạng SQL sau khi giải mã, dùng `pg_restore --file=database-readable.sql database.dump` ở thư mục `extracted`, rồi `less database-readable.sql` (nhấn `q` để thoát). Không truyền `--dbname` khi chỉ muốn xuất SQL ra tệp; lệnh này không kết nối/khôi phục vào database đang chạy. File SQL giải mã có dữ liệu nhạy cảm, giữ trong thư mục private của quản trị viên. Dùng rclone với user `keynest-backup` khi tải từ Drive để việc làm mới token vẫn giữ đúng quyền sở hữu cấu hình.
+
+Có thể dùng [script Python giải mã](scripts/decrypt-backup.py) trên VPS hoặc Windows (Python 3.9+). Script gọi công cụ `age` đã cài, cần **khóa riêng gốc `recovery.agekey`**, kiểm tra SHA-256 trong `COMPLETE.json` nếu file này nằm cạnh bản mã và kiểm tra toàn bộ `SHA256SUMS` sau giải mã. Chỉ nhận năm file thường của bộ backup, từ chối đường dẫn/link lạ và yêu cầu thư mục đầu ra mới. Khi không có `COMPLETE.json`, script thông báo bỏ qua kiểm tra checksum bản tải xuống. Khóa riêng không thể thay bằng public key `age1...` hoặc tạo mới để mở bản cũ.
+
+```bash
+python3 scripts/decrypt-backup.py /root/keynest-restore-check/backup.tar.age \
+  --key /root/keynest-backup-keys/recovery.agekey \
+  --output /root/keynest-backup-view --sql \
+  --pg-restore /usr/lib/postgresql/17/bin/pg_restore
+```
+
+Kết quả nằm trong thư mục `--output`, có thêm `database-readable.sql` khi dùng `--sql`. Không kết nối database hay chạy SQL. Nếu chỉ cần giải mã và lấy `database.dump`, bỏ `--sql` và `--pg-restore`. Trên Windows dùng `python` thay `python3`, chọn thư mục chỉ tài khoản của bạn truy cập được và truyền đường dẫn `age.exe` qua `--age-bin`, `pg_restore.exe` qua `--pg-restore` nếu chưa có trong PATH. Không chia sẻ khóa riêng hoặc file SQL đã giải mã.
+
+Bản giải mã gồm `database.dump`, `roles.sql`, `contents.list`, `manifest.json`, `SHA256SUMS`. Role không có mật khẩu nên custom role có `LOGIN` cần đặt lại mật khẩu khi phục hồi. Dump logic không chứa toàn bộ dịch vụ Supabase: Auth/OAuth/SMTP, signing/encryption keys và extension settings có thể cần cấu hình lại; phục hồi vào Supabase project mới cần xét các đối tượng nền tảng đã tồn tại, không chạy `pg_restore --clean` mù vào production. Chọn PostgreSQL client tương ứng khi đọc archive. Định kỳ restore thật vào môi trường tách biệt, kiểm tra tài khoản/số dư/đơn/tồn kho và giải mã mẫu; chặn email/webhook/thanh toán thật ở môi trường thử.
+
+**Ảnh và khóa:** bộ script này backup database và Storage **metadata**, chưa tải byte ảnh trong `store-assets`; sao lưu tệp Storage riêng nếu cần phục hồi ảnh. `INVENTORY_ENCRYPTION_KEY`, `.env`, private key `age`, cấu hình/token rclone và khóa nền tảng phải có bản giữ an toàn độc lập. Không lưu chúng vào Git hay artifact CI công khai. Dump/ảnh tiêu thụ quota egress của Supabase; kiểm tra Usage thực tế. Bộ script không gọi API gửi email/thay đổi dữ liệu, không chạy SQL migration lên database thật.
 
 <a id="troubleshooting"></a>
 ## Xử lý lỗi

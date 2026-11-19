@@ -1,0 +1,10 @@
+# Bash configuration. Keep this file owned by root, mode 0640.
+# Database connection settings are written separately by configure-db.sh.
+PG_BIN_DIR=/usr/lib/postgresql/17/bin
+AGE_RECIPIENT=REPLACE_WITH_YOUR_age1_PUBLIC_KEY
+RCLONE_DEST=gdrive:KEYNEST-Backups/database
+STATE_DIR=/var/lib/keynest-backup
+RCLONE_CONFIG=/var/lib/keynest-backup/rclone.conf
+LOCAL_RETENTION_DAYS=7
+MIN_FREE_MB=512
+# No automatic deletion is performed on Google Drive.

@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 
-test('2FA popup focuses the code, handles rejection and logs out on dismissal', async ({ page }) => {
+for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }, { width: 320, height: 568 }]) {
+test(`2FA popup focuses, handles rejection and dismissal at ${viewport.width}px`, async ({ page }) => {
   let loggedOut = false;
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname;
@@ -17,20 +18,27 @@ test('2FA popup focuses the code, handles rejection and logs out on dismissal', 
     if (path === '/api/auth/logout') { loggedOut = true; body = { ok: true }; }
     await route.fulfill({ status, json: body });
   });
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize(viewport);
   await page.goto('/two-factor');
   const dialog = page.getByRole('dialog', { name: 'Xác thực hai bước', exact: true });
   await expect(dialog).toBeVisible();
   const code = dialog.getByLabel('Mã xác thực', { exact: true });
   await expect(code).toBeFocused();
-  await page.screenshot({ path: 'test-results/shared-verification-authenticator.png', fullPage: true });
+  await page.screenshot({ path: `test-results/mfa-popup-${viewport.width}.png`, fullPage: true, animations: 'disabled' });
+  const bounds = await dialog.boundingBox();
+  expect(bounds!.width).toBeLessThanOrEqual(480);
+  expect(bounds!.width).toBeLessThan(viewport.width);
+  expect(bounds!.height).toBeLessThan(viewport.height);
   await expect(dialog.locator('.verification-emblem-icon svg')).toHaveCount(1);
   await expect.poll(() => dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await code.fill('123456');
   await dialog.getByRole('button', { name: 'Xác minh và tiếp tục' }).click();
   await expect(dialog.getByRole('alert')).toHaveText('Mã không hợp lệ');
   await expect(code).toBeFocused();
+  await dialog.getByText('Không lấy được mã xác thực?', { exact: true }).click();
+  await expect.poll(() => dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.keyboard.press('Escape');
   await expect(page).toHaveURL('/');
   expect(loggedOut).toBe(true);
 });
+}

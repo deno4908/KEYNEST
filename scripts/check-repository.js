@@ -9,7 +9,7 @@ const tracked = new Set(files);
 const errors = [];
 for (const path of files) {
   if (/\.md$/i.test(path) && path !== 'README.md') errors.push(`Secondary documentation: ${path}`);
-  if (/^(docs|artifacts|output)\//.test(path) || /\.(docx?|pptx?|pdf|xlsx?|zip|7z|rar|dump|backup|pem|key|ppk)$/i.test(path)) {
+  if (/^(docs|artifacts|output)\//.test(path) || /\.(docx?|pptx?|pdf|xlsx?|zip|7z|rar|dump|backup|pem|key|ppk|agekey|tar\.age|tar\.keys)$/i.test(path)) {
     errors.push(`Local report, backup or private key: ${path}`);
   }
   if (/(^|\/)\.env(?:\.|$)/.test(path) && path !== '.env.example') errors.push(`Environment file: ${path}`);
@@ -23,11 +23,12 @@ const sql = git('show', ':supabase/database.sql');
 const steps = parseDatabaseSql(sql);
 const historical = steps.filter(step => Number(step.name.slice(0, 3)) <= 57);
 const migrations = files.filter(path => /^supabase\/migrations\/.*\.sql$/.test(path));
-if (historical.length !== 57 || migrations.length !== 57) errors.push('Keep all 57 original SQL migrations.');
+if (historical.length !== 57) errors.push('Keep all 57 original SQL migrations.');
+if (migrations.length !== steps.length) errors.push('Keep one migration file for every consolidated SQL step.');
 const normalize = value => value.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').trimEnd() + '\n';
-for (const step of historical) {
+for (const step of steps) {
   const path = `supabase/migrations/${step.name}.sql`;
-  if (!tracked.has(path)) errors.push(`Missing original migration: ${path}`);
+  if (!tracked.has(path)) errors.push(`Missing migration: ${path}`);
   else if (normalize(git('show', `:${path}`)) !== normalize(step.sql)) errors.push(`SQL archive differs from consolidated step: ${path}`);
 }
 
@@ -45,4 +46,4 @@ for (const [, target] of readme.matchAll(/\[[^\]]*\]\(([^\s)]+)\)/g)) {
 if (errors.length) {
   console.error(errors.join('\n'));
   process.exitCode = 1;
-} else console.log(`Repository OK: README links, runtime images, consolidated SQL and 57 preserved migrations (${files.length} tracked files).`);
+} else console.log(`Repository OK: README links, runtime images, consolidated SQL and ${migrations.length} matching migrations (${files.length} tracked files).`);

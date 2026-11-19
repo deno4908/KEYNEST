@@ -1,0 +1,27 @@
+[Unit]
+Description=KEYNEST PostgreSQL backup to Google Drive
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=keynest-backup
+Group=keynest-backup
+ExecStart=/usr/local/lib/keynest-backup/backup.sh
+TimeoutStartSec=3h
+UMask=0077
+StateDirectory=keynest-backup
+StateDirectoryMode=0700
+RuntimeDirectory=keynest-backup
+RuntimeDirectoryMode=0700
+Environment=TZ=Asia/Ho_Chi_Minh
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/keynest-backup /run/keynest-backup
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

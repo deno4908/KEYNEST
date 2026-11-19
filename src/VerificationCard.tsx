@@ -1,17 +1,18 @@
 import { useId } from 'react';
 import type { InputHTMLAttributes, ReactNode, Ref } from 'react';
-import { Check, KeyRound, Mail, ShieldCheck, Smartphone } from 'lucide-react';
+import { Check, KeyRound, LoaderCircle, Mail, ShieldCheck, Smartphone } from 'lucide-react';
 import './verification.css';
 
 export type VerificationStage = 'loading' | 'ready' | 'sending' | 'sent' | 'verifying' | 'success';
 
-export function VerificationCard({ title, description, kind, stage, children, footer, aside = false, className = '' }: {
+export function VerificationCard({ title, description, kind, stage, children, footer, aside = false, compact = false, className = '' }: {
   title: string; description: ReactNode; kind: 'email' | 'authenticator'; stage: VerificationStage;
-  children: ReactNode; footer?: ReactNode; aside?: boolean; className?: string;
+  children: ReactNode; footer?: ReactNode; aside?: boolean; compact?: boolean; className?: string;
 }) {
   const id = useId();
-  const Icon = kind === 'email' ? Mail : Smartphone;
-  return <div className={`verification-layout ${aside ? 'has-aside' : ''} ${className}`} data-stage={stage}>
+  const pending = stage === 'sending' || stage === 'verifying' || stage === 'loading';
+  const Icon = pending ? LoaderCircle : stage === 'success' ? Check : kind === 'email' ? Mail : Smartphone;
+  return <div className={`verification-layout ${aside ? 'has-aside' : ''} ${compact ? 'verification-compact' : ''} ${className}`} data-stage={stage}>
     {aside && <aside className="verification-aside">
       <span className="verification-game auth-art-background auth-art-background-login" aria-hidden="true" />
       <span className="verification-wordmark"><b>//</b> KEYNEST</span>
@@ -19,14 +20,10 @@ export function VerificationCard({ title, description, kind, stage, children, fo
       <span className="verification-aside-note"><ShieldCheck size={14} />Bảo vệ xuyên suốt phiên đăng nhập</span>
     </aside>}
     <section className="mfa-login-card verification-card" aria-labelledby={`${id}-title`} aria-describedby={`${id}-description`}>
-      <div className="verification-top"><span className="verification-wordmark"><b>//</b> KEYNEST</span><span className="verification-kicker">XÁC MINH TÀI KHOẢN</span></div>
+      <div className="verification-top"><span className="verification-wordmark"><b>//</b> KEYNEST</span><span className="verification-kicker">{compact ? 'BƯỚC 2 / 2' : 'XÁC MINH TÀI KHOẢN'}</span></div>
       <div className="verification-progress" aria-label="Tiến trình đăng nhập"><span><Check size={12} />Đăng nhập</span><i /><span aria-current="step">{stage === 'success' ? <Check size={12} /> : <span className="verification-step-number">2</span>}Xác minh</span></div>
       <div className="verification-emblem" aria-hidden="true">
-        <span className="verification-orbit" /><span className="verification-signal" />
-        <div className="verification-emblem-icon"><Icon size={33} strokeWidth={1.6} /></div>
-        <span className="verification-paper"><i /><i /><i /></span>
-        <span className="verification-check"><Check size={32} strokeWidth={2} /></span>
-        <span className="verification-badge"><ShieldCheck size={16} strokeWidth={1.8} /></span>
+        <div className="verification-emblem-icon"><Icon size={26} strokeWidth={1.7} className={pending ? 'verification-spinner' : undefined} /></div>
       </div>
       <div className="verification-copy"><h1 id={`${id}-title`}>{title}</h1><p id={`${id}-description`} className="mfa-login-description">{description}</p></div>
       <div className="verification-content" aria-live="polite">{children}</div>
