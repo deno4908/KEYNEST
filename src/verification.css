@@ -9,11 +9,19 @@
 .verification-progress > span { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .verification-progress > span:last-child { color: #efaf8c; }
 .verification-progress > span:first-child svg { color: #a6c2b2; }
-.verification-progress > i { height: 1px; background: #393b43; flex: 1; }
+.verification-progress > i { position: relative; height: 1px; background: #393b43; flex: 1; overflow: hidden; }
 .verification-step-number { display: grid; place-items: center; width: 18px; height: 18px; border: 1px solid #7f5b47; border-radius: 50%; font-size: 9px; }
 .verification-emblem { display: grid; place-items: center; width: 56px; height: 56px; margin: 28px auto 22px; }
-.verification-emblem-icon { display: grid; place-items: center; width: 56px; height: 56px; border: 1px solid #b47753; border-radius: 12px; background: #22242b; color: #efaa87; }
-.verification-layout[data-stage="success"] .verification-emblem-icon { color: #a4ceb2; border-color: #3f5c49; background: #222c26; }
+.verification-emblem-icon { display: grid; place-items: center; width: 56px; height: 56px; border: 1px solid #b47753; border-radius: 12px; background: #22242b; color: #efaa87; transition: color .25s, border-color .25s, background .25s; }
+.verification-layout[data-stage="sending"] .verification-emblem-icon svg { animation: verification-send .9s ease-in-out infinite; }
+.verification-layout[data-stage="sent"] .verification-emblem-icon svg { animation: verification-icon-arrive .3s ease both; }
+.verification-layout[data-stage="success"] .verification-emblem-icon { color: #a4ceb2; border-color: #3f5c49; background: #222c26; animation: verification-success-pop .55s cubic-bezier(.22, 1, .36, 1) both; }
+.verification-layout[data-stage="success"] .verification-emblem-icon path { stroke-dasharray: 34; stroke-dashoffset: 34; animation: verification-check-draw .45s .1s ease forwards; }
+.verification-layout[data-stage="success"] .verification-copy { animation: verification-enter .4s .08s ease both; }
+.verification-layout[data-stage="success"] .verification-content { animation: verification-enter .4s .15s ease both; }
+.verification-layout[data-stage="success"] .verification-progress > span:last-child { color: #a4ceb2; }
+.verification-layout[data-stage="success"] .verification-progress > i::after { content: ''; position: absolute; inset: 0; background: #88b99a; transform-origin: left; animation: verification-complete-line .45s ease both; }
+.verification-success-content { display: grid; align-content: center; gap: 16px; min-height: 140px; }
 .verification-copy { text-align: center; }
 .verification-card.mfa-login-card h1 { font-size: 25px; line-height: 1.35; letter-spacing: -.65px; margin: 0 0 12px; }
 .verification-card .mfa-login-description { font-size: 12px; line-height: 1.85; color: #a5aab7; margin: 0 0 24px; }
@@ -47,6 +55,11 @@
 .verification-aside-note { display: flex; align-items: center; gap: 8px; color: #9d9c96; font-size: 10px; }
 @keyframes verification-enter { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
 @keyframes verification-spin { to { transform: rotate(360deg); } }
+@keyframes verification-send { 35% { transform: translate(3px, -3px); opacity: .55; } 70% { transform: translate(0, 0); opacity: 1; } }
+@keyframes verification-icon-arrive { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+@keyframes verification-success-pop { 0% { opacity: 0; transform: scale(.82); box-shadow: 0 0 0 0 #88b99a24; } 65% { opacity: 1; transform: scale(1.06); box-shadow: 0 0 0 8px #88b99a0a; } 100% { opacity: 1; transform: scale(1); box-shadow: 0 0 0 12px #88b99a00; } }
+@keyframes verification-check-draw { to { stroke-dashoffset: 0; } }
+@keyframes verification-complete-line { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 @keyframes verification-reject { 25%, 75% { transform: translateX(-3px); } 50% { transform: translateX(3px); } }
 @media(max-width: 700px) { .verification-layout.has-aside { grid-template-columns: 1fr; max-width: 460px; } .verification-aside { display: none; } .verification-card.mfa-login-card { padding: 26px 24px; } .verification-top > .verification-kicker { font-size: 8px; letter-spacing: 1px; } .verification-emblem { margin-top: 20px; } .verification-card.mfa-login-card h1 { font-size: 23px; } }
-@media(prefers-reduced-motion: reduce) { .verification-layout, .verification-layout *, .verification-layout *::after { animation: none !important; transition: none !important; } }
+@media(prefers-reduced-motion: reduce) { .verification-layout, .verification-layout *, .verification-layout *::after { animation: none !important; transition: none !important; } .verification-layout[data-stage="success"] .verification-emblem-icon path { stroke-dashoffset: 0; } }

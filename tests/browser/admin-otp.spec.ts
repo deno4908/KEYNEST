@@ -5,6 +5,10 @@ for (const mobile of [false, true]) {
     await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1280, height: 960 });
     if (mobile) await page.emulateMedia({ reducedMotion: 'reduce' });
     let attempts = 0;
+    let finishSending!: () => void;
+    let finishVerification!: () => void;
+    const sending = new Promise<void>(resolve => { finishSending = resolve; });
+    const verification = new Promise<void>(resolve => { finishVerification = resolve; });
     await page.route('**/api/**', async route => {
       const path = new URL(route.request().url()).pathname;
       let status = 200;
@@ -12,12 +16,12 @@ for (const mobile of [false, true]) {
       if (path === '/api/config') body = { mode: 'supabase', captcha: { enabled: false } };
       if (path === '/api/auth/refresh' || path === '/api/me') { status = 401; body = { error: 'Unauthenticated' }; }
       if (path === '/api/auth/admin-otp/status') body = { verified: false, email: 'a***@example.test', sent: false, retry_after: 0 };
-      if (path === '/api/auth/admin-otp/send') body = { sent: true, retry_after: 60 };
+      if (path === '/api/auth/admin-otp/send') { await sending; body = { sent: true, retry_after: 60 }; }
       if (path === '/api/auth/admin-otp/verify') {
         expect(route.request().postDataJSON()).toEqual({ code: '123456' });
         attempts++;
         if (attempts === 1) { status = 400; body = { error: 'Mã OTP không đúng hoặc hết hạn.' }; }
-        else body = { verified: true };
+        else { await verification; body = { verified: true }; }
       }
       await route.fulfill({ status, json: body });
     });
@@ -31,6 +35,9 @@ for (const mobile of [false, true]) {
       await expect(panel.locator('.verification-game')).toHaveCSS('background-image', /1245620\/library_hero\.jpg/);
     }
     await page.getByRole('button', { name: 'Gửi mã xác thực', exact: true }).click();
+    await expect(panel).toHaveAttribute('data-stage', 'sending');
+    await expect(panel.locator('.verification-emblem-icon svg')).toHaveCSS('animation-name', mobile ? 'none' : 'verification-send');
+    finishSending();
     const input = page.getByLabel('Mã OTP trong email', { exact: true });
     await expect(input).toBeFocused();
     await expect(page.getByRole('button', { name: /Gửi lại sau/ })).toBeDisabled();
@@ -45,7 +52,15 @@ for (const mobile of [false, true]) {
     if (mobile) await expect(panel).toHaveCSS('animation-name', 'none');
     await page.screenshot({ path: `test-results/admin-otp-${mobile ? 'mobile' : 'desktop'}.png`, fullPage: true });
     await page.getByRole('button', { name: 'Xác minh và tiếp tục' }).click();
-    if (!mobile) await expect(page.getByRole('heading', { name: 'Đã xác minh email' })).toBeVisible();
+    await expect(panel).toHaveAttribute('data-stage', 'verifying');
+    await expect(page).toHaveURL('/admin-verification');
+    finishVerification();
+    if (!mobile) {
+      await expect(page.getByRole('heading', { name: 'Đã xác minh email' })).toBeVisible();
+      await expect(panel.locator('.verification-emblem-icon')).toHaveCSS('animation-name', 'verification-success-pop');
+      await expect(page).toHaveURL('/admin-verification');
+      await page.screenshot({ path: 'test-results/admin-otp-success.png', fullPage: true, animations: 'disabled' });
+    }
     await expect(page).toHaveURL('/admin');
     expect(attempts).toBe(2);
   });

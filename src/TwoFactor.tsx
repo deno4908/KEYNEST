@@ -18,16 +18,24 @@ export function TwoFactor({ challenge = false }: { challenge?: boolean }) {
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [verified, setVerified] = useState(false);
   const [message, setMessage] = useState("");
   const [removing, setRemoving] = useState(false);
   const codeId = useId();
   const codeRef = useRef<HTMLInputElement>(null);
   const cancelling = useRef(false);
+  const success = verified || (!!status && !status.required);
   useEffect(() => {
-    if (challenge && status?.required && !busy) codeRef.current?.focus();
-  }, [challenge, status?.required, busy]);
+    if (challenge && status?.required && !busy && !verified) codeRef.current?.focus();
+  }, [challenge, status?.required, busy, verified]);
+  useEffect(() => {
+    if (!challenge || !verified) return;
+    const timer = window.setTimeout(() => window.location.assign('/account'),
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1100);
+    return () => window.clearTimeout(timer);
+  }, [challenge, verified]);
   async function cancelChallenge() {
-    if (busy || cancelling.current) return;
+    if (busy || verified || cancelling.current) return;
     cancelling.current = true;
     setBusy(true);
     try {
@@ -64,7 +72,7 @@ export function TwoFactor({ challenge = false }: { challenge?: boolean }) {
     }
   }
   async function verify() {
-    if (busy || !/^\d{6}$/.test(code)) return;
+    if (busy || verified || !/^\d{6}$/.test(code)) return;
     setBusy(true);
     setError("");
     setMessage("");
@@ -75,7 +83,8 @@ export function TwoFactor({ challenge = false }: { challenge?: boolean }) {
         remove: !challenge && !enrollment,
       });
       if (challenge) {
-        window.location.assign("/account");
+        setVerified(true);
+        setCode("");
         return;
       }
       setMessage(
@@ -94,16 +103,16 @@ export function TwoFactor({ challenge = false }: { challenge?: boolean }) {
   if (challenge)
     return (
       <Modal title={<><ShieldCheck size={16} aria-hidden="true" />Xác thực hai bước</>} close={() => void cancelChallenge()} className="mfa-challenge-dialog">
-        <VerificationCard compact kind="authenticator" stage={status && !status.required ? 'success' : busy ? 'verifying' : status ? 'sent' : 'loading'}
-          title={status && !status.required ? 'Bạn đã được xác minh' : 'Xác minh đó là bạn'}
-          description={status && !status.required ? 'Phiên đăng nhập đã sẵn sàng. Tiếp tục để truy cập tài khoản của bạn.' : 'Mở ứng dụng Authenticator và nhập mã xác thực để tiếp tục đăng nhập.'}
-          footer={<button type="button" disabled={busy} onClick={() => void cancelChallenge()}><LogOut size={14} aria-hidden="true" />Đăng nhập bằng tài khoản khác</button>}>
+        <VerificationCard compact kind="authenticator" stage={success ? 'success' : busy ? 'verifying' : status ? 'sent' : 'loading'}
+          title={success ? 'Bạn đã được xác minh' : 'Xác minh đó là bạn'}
+          description={success ? verified ? 'Đăng nhập thành công. Đang đưa bạn đến tài khoản.' : 'Phiên đăng nhập đã sẵn sàng. Tiếp tục để truy cập tài khoản của bạn.' : 'Mở ứng dụng Authenticator và nhập mã xác thực để tiếp tục đăng nhập.'}
+          footer={<button type="button" disabled={busy || verified} onClick={() => void cancelChallenge()}><LogOut size={14} aria-hidden="true" />Đăng nhập bằng tài khoản khác</button>}>
           {!status && !error && (
             <p role="status" className="mfa-login-description">
               Đang kiểm tra phiên đăng nhập…
             </p>
           )}
-          {status?.required && (
+          {status?.required && !success && (
             <form
               className="mfa-login-form"
               onSubmit={(e) => {
@@ -186,18 +195,19 @@ export function TwoFactor({ challenge = false }: { challenge?: boolean }) {
               {error}
             </p>
           )}
-          {status && !status.required && (
-            <a className="button" href="/account">
-              Vào tài khoản
-            </a>
+          {success && (
+            <div className="verification-success-content" role="status">
+              <p className="mfa-login-hint">Xác thực hai bước hoàn tất.</p>
+              <a className="button" href="/account">Vào tài khoản<ArrowRight size={16} aria-hidden="true" /></a>
+            </div>
           )}
-          <details className="mfa-login-help">
+          {!success && <details className="mfa-login-help">
             <summary>Không lấy được mã xác thực?</summary>
             <p>
               Kiểm tra giờ trên điện thoại đã đặt tự động và chờ mã mới. Nếu đã
               thêm thiết bị dự phòng, hãy chọn thiết bị đó để xác minh.
             </p>
-          </details>
+          </details>}
         </VerificationCard>
       </Modal>
     );
