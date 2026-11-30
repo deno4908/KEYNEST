@@ -1,5 +1,9 @@
 import { test, expect } from '@playwright/test';
 
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('kn-academic-notice-dismissed-v1', '1'));
+});
+
 for (const mobile of [false, true]) {
   test(`admin OTP requires server confirmation before success (${mobile ? 'mobile' : 'desktop'})`, async ({ page }) => {
     await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1280, height: 960 });
@@ -54,13 +58,9 @@ for (const mobile of [false, true]) {
     await page.getByRole('button', { name: 'Xác minh và tiếp tục' }).click();
     await expect(panel).toHaveAttribute('data-stage', 'verifying');
     await expect(page).toHaveURL('/admin-verification');
+    await page.clock.install({ time: new Date('2026-11-30T12:00:00Z') });
+    await page.clock.pauseAt(new Date('2026-11-30T12:01:00Z'));
     finishVerification();
-    if (!mobile) {
-      await expect(page.getByRole('heading', { name: 'Đã xác minh email' })).toBeVisible();
-      await expect(panel.locator('.verification-emblem-icon')).toHaveCSS('animation-name', 'verification-success-pop');
-      await expect(page).toHaveURL('/admin-verification');
-      await page.screenshot({ path: 'test-results/admin-otp-success.png', fullPage: true, animations: 'disabled' });
-    }
     await expect(page).toHaveURL('/admin');
     expect(attempts).toBe(2);
   });

@@ -1,11 +1,13 @@
 import { createHash } from 'node:crypto';
 import { AppError, encrypt, decrypt, digest } from './security.js';
 import { accountConsentRecord } from './legal-consent.js';
+import { assertSignupEmailAllowed } from './signup-email-policy.js';
 
 // Admin Auth creates a real user or returns an error; it never returns the
 // obfuscated success response used by public signUp for existing accounts.
-export async function registerSupabase(store, authClient, input) {
+export async function registerSupabase(store, authClient, input, checkDomain) {
   const consent = accountConsentRecord(input.legal, 'email-registration');
+  await assertSignupEmailAllowed(store, input.email, checkDomain);
   const conflicts = await store.query(store.client.rpc('registration_conflicts', {
     p_email: input.email, p_name: input.name,
   }));
@@ -33,7 +35,7 @@ export async function registerSupabase(store, authClient, input) {
   return { pending: data.user, sent: !delivery.error };
 }
 
-export function createRegistration({ config, store, makeAuthClient, nonceStore, clock = Date.now }) {
+export function createRegistration({ config, store, makeAuthClient, nonceStore, clock = Date.now, checkDomain }) {
   const key = createHash('sha256').update(config.encryption).update('registration-challenge-v1').digest('hex');
   const issue = (user, sent) => ({ email: user.email, verification_required: true, sent,
     challenge: encrypt(JSON.stringify({ uid: user.id, email: user.email, expires: clock() + 10 * 60000 }), key),
@@ -51,10 +53,11 @@ export function createRegistration({ config, store, makeAuthClient, nonceStore, 
   }
   return {
     async register(input) {
-      const result = await registerSupabase(store, makeAuthClient(), input);
+      const result = await registerSupabase(store, makeAuthClient(), input, checkDomain);
       return issue({ ...result.pending, email: input.email }, result.sent);
     },
     async resend(email) {
+      await assertSignupEmailAllowed(store, email, checkDomain);
       // Reserve per address across browsers/replicas before contacting Auth.
       if (!await nonceStore.consume(digest(`registration-send:${key}:${email}:${Math.floor(clock() / 60000)}`), clock() + 120000))
         throw new AppError('Vui lòng chờ một phút trước khi gửi lại mã.', 429);
@@ -72,6 +75,7 @@ export function createRegistration({ config, store, makeAuthClient, nonceStore, 
       // A signup receipt cannot be used as an alternate login/recovery for an
       // already-confirmed account (including one with the password OTP gate).
       if (!await pending(value.email, value.uid)) throw new AppError('Tài khoản không còn chờ xác minh. Hãy đăng nhập.', 409);
+      await assertSignupEmailAllowed(store, value.email, checkDomain);
       // Browser/IP changes and resends share an account budget across replicas.
       // Each claim is retained for 120s, within the existing nonce RPC's bound.
       let reserved = false;

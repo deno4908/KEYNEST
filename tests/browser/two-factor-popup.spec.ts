@@ -1,5 +1,9 @@
 import { test, expect } from '@playwright/test';
 
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('kn-academic-notice-dismissed-v1', '1'));
+});
+
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }, { width: 320, height: 568 }]) {
 test(`2FA popup focuses, handles rejection and dismissal at ${viewport.width}px`, async ({ page }) => {
   let loggedOut = false;
@@ -44,7 +48,7 @@ test(`2FA popup focuses, handles rejection and dismissal at ${viewport.width}px`
 }
 
 for (const reducedMotion of [false, true]) {
-  test(`2FA shows confirmed success before redirect (${reducedMotion ? 'reduced motion' : 'animated'})`, async ({ page }) => {
+  test(`2FA redirects after server confirmation without a separate success animation (${reducedMotion ? 'reduced motion' : 'animated'})`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.emulateMedia({ reducedMotion: reducedMotion ? 'reduce' : 'no-preference' });
     let finishVerification!: () => void;
@@ -74,16 +78,46 @@ for (const reducedMotion of [false, true]) {
     await expect(panel).toHaveAttribute('data-stage', 'verifying');
     await expect(page.getByRole('heading', { name: 'Bạn đã được xác minh' })).toHaveCount(0);
     await expect(page).toHaveURL('/two-factor');
+    await page.clock.install({ time: new Date('2026-11-30T12:00:00Z') });
+    await page.clock.pauseAt(new Date('2026-11-30T12:01:00Z'));
     finishVerification();
-    if (!reducedMotion) {
-      await expect(panel).toHaveAttribute('data-stage', 'success');
-      await expect(page.getByRole('heading', { name: 'Bạn đã được xác minh' })).toBeVisible();
-      await expect(panel.locator('.verification-emblem-icon')).toHaveCSS('animation-name', 'verification-success-pop');
-      await expect(dialog.getByRole('button', { name: 'Đăng nhập bằng tài khoản khác' })).toBeDisabled();
-      await expect(page).toHaveURL('/two-factor');
-      await page.screenshot({ path: 'test-results/mfa-success.png', fullPage: true, animations: 'disabled' });
-    }
+    // With timers paused, a delayed success screen would never navigate.
     await expect(page).toHaveURL('/account');
     expect(attempts).toBe(1);
   });
 }
+
+test('2FA hands off to the existing login welcome only after the server verifies the code', async ({ page }) => {
+  let verified = false;
+  const user = { id: '11111111-1111-4111-8111-111111111111', name: 'MFA User', email: 'mfa@example.test', role: 'customer', balance: 0 };
+  await page.addInitScript(() => {
+    if (location.pathname === '/two-factor')
+      sessionStorage.setItem('kn-oauth-welcome', JSON.stringify({ provider: 'email', expires: Date.now() + 600000 }));
+    new MutationObserver(() => {
+      if (document.querySelector('.verification-layout[data-stage="success"]')) sessionStorage.setItem('separate-success-seen', '1');
+    }).observe(document, { attributes: true, childList: true, subtree: true });
+  });
+  await page.route('**/api/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    let status = 200, body: unknown = [];
+    if (path === '/api/config') body = { mode: 'supabase', captcha: { enabled: false } };
+    if (path === '/api/region') body = { allowed: true };
+    if (path === '/api/auth/refresh' || path === '/api/me') {
+      status = verified ? 200 : 401; body = verified ? user : { error: 'Unauthenticated' };
+    }
+    if (path === '/api/auth/mfa/status') body = { required: !verified, factors: [{ id: 'test-factor', name: 'Authenticator' }] };
+    if (path === '/api/auth/mfa/verify') { verified = true; body = { ok: true }; }
+    if (path === '/api/wallet') body = { balance: 0, ledger: [], payments: [] };
+    if (path === '/api/cart') body = { user_id: user.id, items: [] };
+    if (path === '/api/me/password-policy') body = { locked: false };
+    if (path === '/api/steam-art') body = { items: [] };
+    await route.fulfill({ status, json: body });
+  });
+  await page.goto('/two-factor');
+  await expect(page.locator('.oauth-welcome')).toHaveCount(0);
+  await page.getByLabel('Mã xác thực', { exact: true }).fill('123456');
+  await page.getByRole('button', { name: 'Xác minh và tiếp tục' }).click();
+  await expect(page).toHaveURL('/account');
+  await expect(page.getByRole('dialog', { name: 'Đăng nhập thành công', exact: true })).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem('separate-success-seen'))).toBeNull();
+});

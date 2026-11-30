@@ -9,6 +9,7 @@ export const config = {
     sender: process.env.ORDER_RECEIPTS_FROM || '',
   },
   captcha: captchaConfig(),
+  signupEmailApi: process.env.SIGNUP_EMAIL_API_ENABLED !== 'false',
   mode: process.env.APP_MODE || "demo",
   production: process.env.NODE_ENV === "production",
   port: Number(process.env.PORT || 3001),

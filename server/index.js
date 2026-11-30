@@ -28,6 +28,8 @@ import { createPasswordTransport } from './password-transport.js';
 import { createSupabaseNonceStore, createMemoryNonceStore } from './request-nonces.js';
 import { apiAccessGuard } from './api-access.js';
 import { createRegistration } from "./registration.js";
+import { assertSignupEmailAllowed } from './signup-email-policy.js';
+import { createDisposableDomainLookup } from './signup-email-api.js';
 import { consentProof, accountConsentRecord } from './legal-consent.js';
 import { orderContract } from './order-contract.js';
 import { bearerToken, verifyBearer, sendSession, sessionMaxAge } from "./bearer.js";
@@ -194,7 +196,8 @@ function setAuth(res, s) {
 const verifyCaptcha = captchaGuard(config.captcha);
 app.post(['/api/auth/login', '/api/auth/register', '/api/auth/registration/resend', '/api/auth/registration/verify', '/api/auth/forgot'], verifyCaptcha);
 const actionNonces = config.mode === 'supabase' ? createSupabaseNonceStore(store) : createMemoryNonceStore();
-const registration = createRegistration({ config, store, makeAuthClient, nonceStore: actionNonces });
+const registration = createRegistration({ config, store, makeAuthClient, nonceStore: actionNonces,
+  checkDomain: config.mode === 'supabase' && config.signupEmailApi ? createDisposableDomainLookup() : undefined });
 const passwordTransport = createPasswordTransport(config.encryption, undefined, {
   ...(config.mode === 'supabase' ? { nonceStore: createSupabaseNonceStore(store), requireEncrypted: true } : {}),
 });
@@ -624,6 +627,7 @@ app.post("/api/auth/register", async (req, res) => {
     .parse(req.body);
   if (config.mode === "demo") {
     const consent = accountConsentRecord(input.legal, 'email-registration');
+    await assertSignupEmailAllowed(store, input.email);
     const u = store.register(input.email, input.password, input.name, consent);
     demoSession(res, u.id);
     return res.json({ user: u });

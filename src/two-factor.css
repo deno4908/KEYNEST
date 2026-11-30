@@ -320,7 +320,7 @@
   padding: 0;
   border: 1px solid #35373e;
   border-radius: 16px;
-  background: radial-gradient(ellipse at 8% 0%, #57352545, transparent 55%), #191a1f;
+  background: radial-gradient(ellipse at 50% 0%, #6b3c261c, transparent 48%), #191a1f;
   box-shadow: 0 32px 100px #0009;
   animation: mfa-panel-in 500ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
@@ -361,12 +361,9 @@
   animation: none;
 }
 .mfa-challenge-dialog .verification-card.mfa-login-card {
-  display: grid;
-  grid-template-columns: 56px minmax(0, 1fr);
-  align-items: center;
-  gap: 24px 16px;
+  display: block;
   max-width: none;
-  padding: 26px 28px 24px;
+  padding: 26px 30px 24px;
   background: transparent;
   border: 0;
   box-shadow: none;
@@ -376,17 +373,16 @@
   padding-right: 38px;
 }
 .modal.mfa-challenge-dialog .verification-kicker {
-  padding: 4px 8px;
-  border: 1px solid #f0ad822b;
-  border-radius: 5px;
-  color: #c9a18b;
-  font-size: 8px;
+  padding: 0;
+  border: 0;
+  color: #b19b8e;
+  font-size: 9px;
   letter-spacing: 1px;
-  background: #f0ad8208;
+  background: transparent;
 }
 .modal.mfa-challenge-dialog .verification-progress {
   grid-column: 1 / -1;
-  margin: 0;
+  margin: 20px 0 0;
   padding: 0 0 18px;
   border-bottom: 1px solid #ffffff0c;
 }
@@ -399,7 +395,7 @@
 .modal.mfa-challenge-dialog .verification-emblem {
   width: 56px;
   height: 56px;
-  margin: 0;
+  margin: 24px auto 16px;
 }
 .modal.mfa-challenge-dialog .verification-emblem-icon {
   width: 56px;
@@ -411,62 +407,86 @@
 }
 .modal.mfa-challenge-dialog .verification-emblem-icon svg { width: 26px; height: 26px; }
 .modal.mfa-challenge-dialog .verification-layout[data-stage="success"] .verification-emblem-icon { color: #a4ceb2; background: #222c26; border-color: #3f5c49; }
-.mfa-challenge-dialog .verification-copy { text-align: left; }
-.modal.mfa-challenge-dialog .verification-copy h1 { margin: 1px 0 8px; font-size: 22px; letter-spacing: -.5px; }
+.mfa-challenge-dialog .verification-copy { text-align: center; }
+.modal.mfa-challenge-dialog .verification-copy h1 { margin: 0 0 10px; font-size: 24px; font-weight: 600; letter-spacing: -.6px; }
 .modal.mfa-challenge-dialog .mfa-login-description {
-  margin: 0;
-  text-align: left;
+  max-width: 350px;
+  margin: 0 auto;
+  text-align: center;
   font-size: 12px;
   line-height: 1.75;
 }
 .mfa-challenge-dialog .verification-content,
 .mfa-challenge-dialog .verification-footer { grid-column: 1 / -1; }
 .modal.mfa-challenge-dialog .mfa-login-form {
-  padding: 18px;
-  border: 1px solid #3a3b44;
-  border-radius: 12px;
-  background: linear-gradient(145deg, #ffffff04, #10111555);
-  box-shadow: inset 0 1px #ffffff03;
+  gap: 12px;
+  margin: 24px 0 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
 }
 .modal.mfa-challenge-dialog .mfa-login-device {
-  padding: 0 0 14px;
-  margin-bottom: 2px;
-  border-bottom: 1px solid #ffffff0b;
-  border-radius: 0;
+  width: fit-content;
+  max-width: 100%;
+  padding: 7px 11px;
+  margin: 0 auto 6px;
+  border: 1px solid #393b43;
+  border-radius: 7px;
+  background: #ffffff03;
   color: #b9bec9;
   font-size: 11px;
 }
 .modal.mfa-challenge-dialog .mfa-login-device svg { color: #dda383; }
 .modal.mfa-challenge-dialog .verification-code-field .mfa-login-code {
   height: 60px;
-  padding: 0 36px;
+  padding: 0 16px;
   text-align: center;
   font-size: 26px;
-  letter-spacing: 10px;
-  text-indent: 10px;
-  border-radius: 8px;
+  letter-spacing: 6px;
+  text-indent: 6px;
+  border-radius: 9px;
   background: #111217;
 }
+.modal.mfa-challenge-dialog .verification-code-icon { display: none; }
 .modal.mfa-challenge-dialog .verification-code-field .mfa-login-code::placeholder {
   font: inherit;
   letter-spacing: inherit;
   color: #656b79;
 }
-.modal.mfa-challenge-dialog .mfa-login-form .button { gap: 10px; min-height: 44px; margin-top: 4px; box-shadow: 0 4px 14px #e6693e14; }
-.modal.mfa-challenge-dialog .mfa-login-hint { margin: 0; font-size: 10px; }
-.modal.mfa-challenge-dialog .mfa-login-help { margin: 14px 2px 0; font-size: 11px; }
-.modal.mfa-challenge-dialog .verification-footer { margin: 0; padding-top: 18px; }
+.modal.mfa-challenge-dialog .mfa-login-form .button { gap: 10px; min-height: 46px; margin-top: 4px; box-shadow: none; }
+.modal.mfa-challenge-dialog .mfa-login-form .button:disabled { opacity: 1; color: #d7b9ad; background: #653c2e; border-color: #784733; }
+.modal.mfa-challenge-dialog .mfa-login-hint { margin: 0; font-size: 11px; line-height: 1.75; }
+.modal.mfa-challenge-dialog .mfa-login-form .form-error { margin: 0; padding: 10px 12px; border-left: 2px solid #d88b78; border-radius: 5px; color: #edb1a1; background: #c8796210; font-size: 11px; }
+.modal.mfa-challenge-dialog .mfa-login-help { margin: 16px 0 0; padding: 12px 14px; border: 1px solid #ffffff0a; border-radius: 8px; background: #ffffff02; font-size: 11px; }
+.modal.mfa-challenge-dialog .mfa-login-help summary { color: #b5b9c4; }
+.modal.mfa-challenge-dialog .mfa-login-help p { margin-bottom: 0; line-height: 1.8; }
+.modal.mfa-challenge-dialog .verification-footer { margin: 20px 0 0; padding-top: 18px; }
 .mfa-challenge-dialog .verification-footer button { font-size: 11px; }
 .mfa-challenge-dialog :is(button, summary):focus-visible { outline: 2px solid #e89971; outline-offset: 4px; }
 .mfa-challenge-dialog .verification-footer button:disabled { opacity: .5; cursor: wait; }
+.modal.mfa-challenge-dialog .registration-email { display: block; width: fit-content; max-width: 100%; margin: 12px auto 0; padding: 7px 12px; border: 1px solid #62452f80; border-radius: 7px; background: #ef9b6510; color: #eac4ac; font-size: 12px; font-weight: 500; overflow-wrap: anywhere; }
+.registration-verification .registration-captcha { min-width: 0; margin: 4px 0 0; padding: 12px 0; border: 1px solid #30323b; border-radius: 9px; background: #121318; }
+.registration-verification .registration-captcha .auth-captcha { width: 100%; margin: 0; }
+.registration-verification .registration-captcha .auth-captcha > div:first-child { display: flex; justify-content: center; }
+.registration-verification .registration-captcha .auth-captcha > :is(p, [role="alert"]) { padding: 0 12px; text-align: center; }
+.registration-verification .registration-resend { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px 5px; min-height: 32px; font-size: 11px; line-height: 1.6; color: #999eaa; }
+.registration-verification .registration-resend button { padding: 6px 3px; border: 0; border-radius: 3px; background: transparent; color: #eeab85; font-size: 11px; font-weight: 500; }
+.registration-verification .registration-resend button:disabled { opacity: 1; color: #858a97; }
+.registration-verification .registration-resend button:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 3px; }
+.registration-verification .registration-delivery-hint { margin: 4px 0 0; color: #858b98; font-size: 10px; line-height: 1.7; text-align: center; }
 @media (max-width: 480px) {
-  .mfa-challenge-dialog .verification-card.mfa-login-card { padding: 24px 20px 20px; gap: 20px 12px; grid-template-columns: 48px minmax(0, 1fr); }
+  .mfa-challenge-dialog .verification-card.mfa-login-card { padding: 24px 22px 20px; }
   .modal.mfa-challenge-dialog .verification-emblem,
   .modal.mfa-challenge-dialog .verification-emblem-icon { width: 48px; height: 48px; }
-  .modal.mfa-challenge-dialog .verification-copy h1 { font-size: 19px; }
-  .modal.mfa-challenge-dialog .mfa-login-form { padding: 14px; }
+  .modal.mfa-challenge-dialog .verification-copy h1 { font-size: 22px; }
   .modal.mfa-challenge-dialog .verification-top { padding-right: 34px; gap: 8px; }
-  .modal.mfa-challenge-dialog .verification-code-field .mfa-login-code { font-size: 24px; letter-spacing: 7px; text-indent: 7px; }
+  .modal.mfa-challenge-dialog .verification-code-field .mfa-login-code { font-size: 24px; letter-spacing: 4px; text-indent: 4px; }
+}
+@media (max-width: 360px) {
+  .mfa-challenge-dialog .verification-card.mfa-login-card { padding-right: 18px; padding-left: 18px; }
+  .modal.mfa-challenge-dialog .verification-kicker { font-size: 8px; letter-spacing: .5px; }
+  .modal.mfa-challenge-dialog .verification-copy h1 { font-size: 20px; }
 }
 @keyframes mfa-backdrop-in {
   from { opacity: 0; }

@@ -13,18 +13,16 @@ export function AdminVerification() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [remaining, setRemaining] = useState(0);
-  const [action, setAction] = useState<'' | 'sending' | 'verifying' | 'success'>('');
+  const [action, setAction] = useState<'' | 'sending' | 'verifying'>('');
   const inputRef = useRef<HTMLInputElement>(null);
-  const stage: VerificationStage = status?.verified ? 'success' : action || (status ? status.sent ? 'sent' : 'ready' : 'loading');
+  const complete = !!status?.verified;
+  const stage: VerificationStage = complete ? 'verifying' : action || (status ? status.sent ? 'sent' : 'ready' : 'loading');
   useEffect(() => {
     if (status?.sent && !busy) inputRef.current?.focus();
   }, [status?.sent, busy]);
   useEffect(() => {
-    if (stage !== 'success') return;
-    const timer = window.setTimeout(() => window.location.assign('/admin'),
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1100);
-    return () => window.clearTimeout(timer);
-  }, [stage]);
+    if (complete) window.location.assign('/admin');
+  }, [complete]);
   useEffect(() => {
     const controller = new AbortController();
     api<Status>('/auth/admin-otp/status', { signal: controller.signal }).then(s => {
@@ -51,22 +49,22 @@ export function AdminVerification() {
     setBusy(true); setAction('verifying'); setError('');
     try {
       await post('/auth/admin-otp/verify', { code });
-      setCode(''); setAction('success');
+      setCode(''); setStatus(s => s ? { ...s, verified: true } : s);
     } catch (e) { setError((e as Error).message); setBusy(false); setAction(''); }
   }
   return <div className="mfa-login-shell">
     <VerificationCard aside className="admin-verification-layout" kind="email" stage={stage}
-      title={stage === 'success' ? 'Đã xác minh email' : 'Xác minh đó là bạn'}
-      description={stage === 'success' ? 'Phiên đăng nhập đã sẵn sàng. Đang đưa bạn trở lại cửa hàng.' : <>
+      title="Xác minh đó là bạn"
+      description={complete ? 'Đang hoàn tất đăng nhập…' : <>
         Xác nhận bằng mã gửi tới {status ? <strong>{status.email}</strong> : 'email của tài khoản'}.
         {' '}Chỉ cần thực hiện một lần trong phiên đăng nhập này.
       </>}
-      footer={<button disabled={busy} onClick={() => {
+      footer={<button disabled={busy || complete} onClick={() => {
         setBusy(true);
         void post('/auth/logout').then(() => window.location.assign('/')).catch(e => { setError(e.message); setBusy(false); });
       }}><ArrowLeft size={15} />Đăng xuất</button>}>
       {!status && !error && <p role="status" className="mfa-login-hint">Đang kiểm tra phiên…</p>}
-      {stage === 'success' ? <div role="status"><a className="button" href="/admin">Tiếp tục<ArrowRight size={16} /></a></div> : status && <>
+      {complete ? <p role="status" className="mfa-login-hint">Đang mở trang quản trị…</p> : status && <>
         {status.sent && <form className="mfa-login-form" onSubmit={e => { e.preventDefault(); void verify(); }}>
           <label htmlFor="email-verification-code">Mã OTP trong email</label>
           <VerificationCodeInput id="email-verification-code" ref={inputRef} autoComplete="one-time-code" inputMode="numeric"
