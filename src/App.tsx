@@ -714,7 +714,6 @@ export function App() {
           </div>
         </footer>
         {authOpen && <AuthModal close={() => setAuthOpen(false)} />}{" "}
-        <OAuthWelcome />
         {toast && (
           <div
             className={`toast ${toast.error ? "toast-error" : ""}`}
@@ -733,6 +732,8 @@ export function App() {
         )}
       </div>
       </NotificationProvider>
+      {/* Keep the email welcome event across the guest-to-account remount. */}
+      <OAuthWelcome />
     </StoreContext.Provider>
   );
 }

@@ -1,5 +1,9 @@
 import { test, expect } from '@playwright/test';
 
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('kn-academic-notice-dismissed-v1', '1'));
+});
+
 test('email login shows welcome only on success, closes and does not replay', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();

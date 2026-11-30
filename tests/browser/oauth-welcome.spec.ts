@@ -1,5 +1,9 @@
 import { test, expect } from '@playwright/test';
 
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('kn-academic-notice-dismissed-v1', '1'));
+});
+
 test('social welcome requires a session, works on mobile and does not replay after refresh', async ({ page }) => {
   await expect.poll(async () => (await page.request.get('/api/health')).status()).toBe(200);
   expect((await (await page.request.get('/api/health')).json()).mode).toBe('demo');

@@ -1,6 +1,10 @@
 import { test, expect } from '@playwright/test';
 import { createPasswordTransport } from '../../server/password-transport.js';
 
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('kn-academic-notice-dismissed-v1', '1'));
+});
+
 const resetUrl = '/reset-password?recovery_id=00000000-0000-4000-8000-000000000001#token_hash=' + 'a'.repeat(56) + '&type=recovery';
 const user = { id: '00000000-0000-4000-8000-000000000002', name: 'Khách khôi phục', email: 'recovered@example.test', role: 'customer', balance: 0 };
 

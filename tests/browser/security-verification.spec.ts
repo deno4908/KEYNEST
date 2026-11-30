@@ -34,6 +34,13 @@ test('registration waits for the email OTP, rejects a wrong code and completes o
   await page.getByRole('button', { name: 'Xác minh và tiếp tục' }).click();
   await expect(page.getByRole('heading', { name: 'Email đã được xác minh' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Tài khoản của Verified User' })).toBeVisible();
+  const welcome = page.getByRole('dialog', { name: 'Đăng ký thành công', exact: true });
+  await expect(welcome).toBeVisible();
+  await expect(welcome).toContainText('Verified User');
+  await welcome.getByRole('button', { name: /Tiếp tục vào cửa hàng/ }).click();
+  await expect(welcome).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator('.oauth-welcome')).toHaveCount(0);
   expect(verifications).toBe(2); expect(errors).toEqual([]);
 });
 
