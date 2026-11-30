@@ -128,6 +128,12 @@ test('real HTTP authentication and bidirectional order/support WebSocket deliver
     assert.ok(otherStream.messages.every(message => message.type !== 'snapshot' || message.data.messages.length === 0));
   });
   await t.test('admin observers stay read-only and malformed commands do not write', async () => {
+    const balances = JSON.stringify(store.db.users.map(user => [user.id, user.balance]));
+    for (const action of ['agree', 'refund']) {
+      const blocked = await connect(`order:${itemId}`, buyerSession.cookie);
+      assert.equal((await blocked.send({ action, body: 'Must use the protected HTTP transaction flow' })).status, 403);
+    }
+    assert.equal(JSON.stringify(store.db.users.map(user => [user.id, user.balance])), balances);
     const admin = await connect(`order:${itemId}`, adminSession.cookie);
     assert.equal(admin.messages[0].data.can_message, false);
     const count = store.db.seller_chat_messages.length;

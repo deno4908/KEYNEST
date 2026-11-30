@@ -192,6 +192,14 @@ Bảng nghiệp vụ có RLS và giới hạn quyền trực tiếp `anon`/`auth
 
 Supabase Auth xác minh email/mật khẩu và Google/Discord. Cookie xác thực dùng `HttpOnly`, `SameSite=Lax`, `Secure` ở production; access token có thể giữ trong bộ nhớ ứng dụng. Quyền nghiệp vụ lấy từ profile/phiên server; kiểm tra khóa tài khoản, thu hồi phiên, MFA và OTP admin cho thao tác cần bảo vệ.
 
+Đăng ký email tạo tài khoản **chưa xác minh**, gửi mã Confirm signup và chỉ cấp phiên sau khi nhập đúng mã. API riêng tư/refresh từ chối user chưa xác minh, kể cả token do Auth cấp trực tiếp. Email gửi lỗi có thể gửi lại từ cửa sổ xác minh; đăng nhập email chưa xác minh cũng mở lại bước này. Bật **Confirm email** trong Supabase Authentication → Providers → Email và cài mẫu Confirm signup bên dưới trước khi triển khai luồng này. Tài khoản đã được xác minh trước đó được giữ nguyên.
+
+Gửi lại mã đăng ký có giới hạn theo email; xác minh đăng ký tối đa 5 lượt trong cửa sổ 2 phút theo tài khoản, dùng claim DB chung nên đổi IP/trình duyệt hoặc gửi lại mã không tạo ngân sách thử riêng. CAPTCHA áp dụng cho cả gửi lại và xác minh khi đã bật tại website.
+
+Rút tiền, xử lý yêu cầu rút tiền và duyệt hoàn tiền qua đơn/chat cần xác minh riêng: tài khoản có TOTP dùng mã Authenticator mới, còn lại dùng OTP email. Bằng chứng gắn với user, phiên, đường dẫn, nội dung và trạng thái giao dịch, hạn **2 phút**, dùng một lần bằng claim DB nguyên tử; thay số tiền/tài khoản nhận phải xác minh lại. Dùng RPC nonce hiện có từ bước 030, không cần migration mới. Xác nhận hoàn tiền từ chat đi qua HTTP có CSRF và bằng chứng này; WebSocket chỉ truyền các lệnh không duyệt tiền. Demo không gửi mã và bị cấm chạy ở production.
+
+SSE `/api/products?live=1` giới hạn 200 kết nối mỗi process, 8 kết nối mỗi IP/mạng IPv6 /64 và thời gian sống 5 phút; browser tự kết nối lại có độ trễ. Hạn mức được trả lại khi đóng/lỗi/hết hạn; HEAD không giữ kết nối. Nếu chạy nhiều process cần thêm hạn mức tổng ở Nginx/load balancer; `TRUST_PROXY` phải khớp proxy và origin phải được firewall bảo vệ.
+
 Request thay đổi dữ liệu từ browser cần Origin đúng và `X-App-Request: keynest`. Zod kiểm tra input; có rate limit, giới hạn body/header bảo mật/quyền sở hữu. Luồng mật khẩu dùng JWE `ECDH-ES` + `A256GCM`, nonce gắn endpoint, hạn 120 giây, dùng một lần trong DB; vẫn cần HTTPS. Thiếu schema nonce thì từ chối thay vì bỏ kiểm tra.
 
 Mật khẩu 10–128 ký tự, gồm hoa/thường/số. Đổi/reset chặn mật khẩu hiện tại và mật khẩu đã thay thế trong 30 ngày. Không lưu mật khẩu rõ trong hồ sơ cửa hàng. Thay trực tiếp ngoài ứng dụng không đi qua toàn bộ chính sách API; cần hạn chế quyền quản trị Supabase.
@@ -224,8 +232,8 @@ Supabase Authentication → Email Templates:
 | Mẫu | File/mục đích |
 | --- | --- |
 | Reset Password | [recovery.html](supabase/email-templates/recovery.html): liên kết đặt mật khẩu |
-| Magic Link | [otp.html](supabase/email-templates/otp.html): OTP email admin và xác minh đặt lại mật khẩu |
-| Confirm signup | Giữ liên kết xác minh theo cấu hình đăng ký, không thay bằng OTP admin |
+| Magic Link | [otp.html](supabase/email-templates/otp.html): OTP admin, xác minh đặt lại mật khẩu và xác nhận giao dịch |
+| Confirm signup | [confirmation.html](supabase/email-templates/confirmation.html): mã `{{ .Token }}` xác minh email đăng ký |
 
 SMTP cấu hình riêng; HTML không thiết lập gửi thư. Giữ nguyên placeholder `{{ .Token }}`, `{{ .TokenHash }}`, `{{ .RedirectTo }}` ở mẫu tương ứng. Mẫu dùng bảng/inline CSS, không cần JavaScript/ảnh/font ngoài.
 

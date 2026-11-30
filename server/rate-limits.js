@@ -8,7 +8,8 @@ const webhook = path => ['/webhooks/pay2s', '/webhooks/sepay'].includes(path);
 const sessionControl = (method, path) =>
   (['GET', 'HEAD'].includes(method) && ['/auth/mfa/status', '/auth/admin-otp/status'].includes(path)) ||
   (method === 'POST' && ['/auth/logout', '/auth/refresh', '/auth/mfa/enroll',
-    '/auth/mfa/verify', '/auth/admin-otp/send', '/auth/admin-otp/verify'].includes(path));
+    '/auth/mfa/verify', '/auth/admin-otp/send', '/auth/admin-otp/verify',
+    '/auth/action-verification/start', '/auth/action-verification/verify'].includes(path));
 
 // A bucket spans all IDs in its group: changing order/payment IDs cannot reset it.
 const policies = [
@@ -82,7 +83,8 @@ export function createApiLimits({ rateStore = () => undefined } = {}) {
         if (path.startsWith('/auth/')) {
           if (['GET', 'HEAD'].includes(req.method) && path === '/auth/password-key') return next();
           const specific = req.method === 'POST' && ({
-            '/auth/register': register, '/auth/forgot': forgot, '/auth/login-recovery/send': forgot,
+            '/auth/register': register, '/auth/registration/resend': forgot, '/auth/registration/verify': recovery,
+            '/auth/forgot': forgot, '/auth/login-recovery/send': forgot,
             '/auth/reset': recovery, '/auth/reset/verify': recovery, '/auth/login-recovery/verify': recovery,
           })[path];
           return login(req, res, error => error ? next(error) : specific ? specific(req, res, next) : next());

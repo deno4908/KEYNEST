@@ -105,3 +105,43 @@ test('missing version RPC falls back to fresh full reads instead of freezing sto
     assert.equal(loads, 2);
   } finally { live.close(); }
 });
+
+test('SSE bounds global connections and IPv6 /64 clients; close/error releases admission exactly once', async () => {
+  let loads = 0;
+  const live = createCatalogLive(async () => { loads++; return []; }, { maxClients: 3, maxPerIp: 2 });
+  function request(ip, method = 'GET') {
+    const res = new EventEmitter();
+    res.statusCode = 200;
+    res.set = res.status = function (value) { if (typeof value === 'number') this.statusCode = value; return this; };
+    res.flushHeaders = res.write = () => {};
+    res.end = res.destroy = () => res.emit('close');
+    res.json = value => { res.body = value; return res; };
+    live.subscribe({ ip, method }, res);
+    return res;
+  }
+  try {
+    request('192.0.2.1', 'HEAD'); await live.refresh(); assert.equal(loads, 0);
+    const a = request('2001:db8:1:1::1'), b = request('2001:db8:1:1::2');
+    assert.equal(request('2001:db8:1:1::3').statusCode, 429, 'rotating host bits does not reset quota');
+    const c = request('192.0.2.1');
+    assert.equal(request('198.51.100.1').statusCode, 503);
+    a.emit('error', new Error('test disconnect')); a.emit('close');
+    assert.equal(request('198.51.100.1').statusCode, 200, 'a failed stream frees one global slot');
+    assert.equal(request('203.0.113.1').statusCode, 503, 'double cleanup cannot free another slot');
+    b.end(); c.end();
+  } finally { live.close(); }
+});
+
+test('SSE maximum age ends a healthy stream and restores its per-IP slot', async () => {
+  const live = createCatalogLive(async () => [], { maxAgeMs: 30, maxPerIp: 1 });
+  const app = express(); app.get('/live', (req, res) => live.subscribe(req, res));
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  try {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/live`);
+    assert.equal(response.status, 200);
+    await response.text();
+    const again = await fetch(`http://127.0.0.1:${server.address().port}/live`);
+    assert.equal(again.status, 200); await again.text();
+  } finally { live.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
+});

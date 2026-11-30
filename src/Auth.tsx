@@ -15,6 +15,8 @@ import {
 import { Modal, useStore } from "./App";
 import { api, ApiError, post } from "./api";
 import { LoginRecovery } from './LoginRecovery';
+import { RegistrationVerification } from './RegistrationVerification';
+import type { PendingRegistration } from './RegistrationVerification';
 import type { User } from "./types";
 import { GoogleIcon, DiscordIcon } from "./AuthProviders";
 import { Recaptcha } from './Recaptcha';
@@ -29,6 +31,7 @@ export function AuthModal({ close }: { close: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [recoveryEmail, setRecoveryEmail] = useState<string | null>(null);
+  const [registration, setRegistration] = useState<PendingRegistration | null>(null);
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [acceptedData, setAcceptedData] = useState(false);
   const legal = { version: LEGAL_VERSION, terms: acceptedTerms, account_data: acceptedData };
@@ -83,7 +86,7 @@ export function AuthModal({ close }: { close: () => void }) {
     const observer = new ResizeObserver(measure);
     observer.observe(content);
     return () => observer.disconnect();
-  }, [tab, message, recoveryEmail]);
+  }, [tab, message, recoveryEmail, registration]);
   const changeTab = (next: typeof tab) => {
     if (busy || tab === next) return;
     setDirection(next === "login" ? "backward" : "forward");
@@ -167,7 +170,7 @@ export function AuthModal({ close }: { close: () => void }) {
         }, captchaToken ? { 'X-Captcha-Token': captchaToken } : {});
         setMessage(result.message);
       } else if (tab === "register") {
-        const result = await post<{ user?: User; message?: string }>(
+        const result = await post<PendingRegistration & { user?: User; verification_required?: boolean }>(
           "/auth/register",
           { email: email.trim(), password, name: name.trim(), legal },
           captchaToken ? { 'X-Captcha-Token': captchaToken } : {},
@@ -176,6 +179,8 @@ export function AuthModal({ close }: { close: () => void }) {
           setUser(result.user);
           close();
           showEmailWelcome(true);
+        } else if (result.verification_required) {
+          setRegistration(result); setStageHeight(undefined);
         } else
           setMessage(result.message || "Đã tạo tài khoản. Hãy đăng nhập bằng email và mật khẩu.");
       } else {
@@ -193,6 +198,9 @@ export function AuthModal({ close }: { close: () => void }) {
         setRecoveryEmail(email.trim().toLowerCase());
         setStageHeight(undefined);
       }
+      if (e instanceof ApiError && e.code === 'EMAIL_VERIFICATION_REQUIRED') {
+        setRegistration({ email: email.trim().toLowerCase() }); setStageHeight(undefined);
+      }
       if (tab === 'login' || tab === 'register') clearPasswords();
     } finally {
       setBusy(false);
@@ -206,6 +214,9 @@ export function AuthModal({ close }: { close: () => void }) {
         ? "Quên mật khẩu?"
         : "Chào mừng trở lại.";
   const registering = tab === "register";
+  if (registration) return <Modal title="Xác minh email" close={() => !busy && close()} className="mfa-challenge-dialog">
+    <RegistrationVerification pending={registration} captcha={captcha} close={close} back={() => { setRegistration(null); changeTab('login'); setError(''); resetCaptcha(); }} />
+  </Modal>;
   return (
     <Modal
       title={title}

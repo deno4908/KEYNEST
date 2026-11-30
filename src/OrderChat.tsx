@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { date, money } from "./api";
+import { date, money, post } from "./api";
 import { Modal, useStore } from "./App";
 import { Send, MessageCircle } from 'lucide-react';
 import './order-chat.css';
@@ -101,11 +101,13 @@ export function OrderChat({
     setBusy(true);
     setError("");
     try {
-      await live.send({
+      const command = {
           action,
           body: action === "message" ? body : reason,
           ...(action === "message" ? { request_id: requestId } : {}),
-        });
+        };
+      if (['agree', 'refund'].includes(action)) setData(await post<Conversation>(`/order-chat/${itemId}`, command));
+      else await live.send(command);
       if (action === "message") {
         followLatest.current = true;
         setBody("");

@@ -10,13 +10,41 @@ async function client() {
   const regionUrl = `data:text/javascript;base64,${Buffer.from(region).toString('base64')}#${Math.random()}`;
   const dataChanges = ts.transpileModule(await readFile(new URL('../src/dataChanges.ts', import.meta.url), 'utf8'), options).outputText;
   const dataChangesUrl = `data:text/javascript;base64,${Buffer.from(dataChanges).toString('base64')}#${Math.random()}`;
+  const proof = ts.transpileModule(await readFile(new URL('../src/action-proof.ts', import.meta.url), 'utf8'), options).outputText;
+  const proofUrl = `data:text/javascript;base64,${Buffer.from(proof).toString('base64')}#${Math.random()}`;
   const js = ts.transpileModule(source, options).outputText
     .replace("'./region'", JSON.stringify(regionUrl))
-    .replace("'./dataChanges'", JSON.stringify(dataChangesUrl));
-  return import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}#${Math.random()}`);
+    .replace("'./dataChanges'", JSON.stringify(dataChangesUrl))
+    .replace("'./action-proof'", JSON.stringify(proofUrl));
+  const broker = await import(proofUrl);
+  return { ...await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}#${Math.random()}`), registerActionProofDialog: broker.registerActionProofDialog };
 }
 const response = (body, status = 200, token) => new Response(JSON.stringify(body), {
   status, headers: { 'Content-Type': 'application/json', ...(token ? { 'X-Access-Token': token } : {}) },
+});
+
+test('financial verification retry preserves the exact payload, attaches its proof once and never loops', async t => {
+  let calls = 0, verified = 0, rejectProof = false;
+  const payload = { amount: 50000, bank: 'VCB', account_number: '123456789', idempotency: 'same-request' };
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url === '/api/auth/refresh') return response({ ok: true }, 200, 'authenticated');
+    assert.equal(url, '/api/seller/withdrawals'); assert.equal(options.body, JSON.stringify(payload));
+    calls++;
+    if (!options.headers.has('X-Action-Proof') || rejectProof) return response({ code: 'ACTION_VERIFICATION_REQUIRED' },403);
+    assert.equal(options.headers.get('X-Action-Proof'),'one-bound-proof'); return response({ok:true});
+  });
+  const api = await client();
+  const dispose = api.registerActionProofDialog(request => {
+    assert.equal(request.path, '/seller/withdrawals'); assert.deepEqual(request.body, payload);
+    verified++; request.resolve('one-bound-proof');
+  });
+  try {
+    assert.deepEqual(await api.post('/seller/withdrawals',payload),{ok:true});
+    assert.equal(calls,2); assert.equal(verified,1);
+    rejectProof = true;
+    await assert.rejects(api.post('/seller/withdrawals',payload), error => error.code === 'ACTION_VERIFICATION_REQUIRED');
+    assert.equal(calls,4); assert.equal(verified,2);
+  } finally { dispose(); }
 });
 
 test('single-use recovery requests bypass refresh and are never replayed on 401', async t => {

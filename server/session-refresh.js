@@ -15,6 +15,7 @@ export function sessionRefreshHandler({ config, makeAuthClient, store, operation
       await operations.authorize(req, req.authToken);
     } catch (error) {
       if ([401, 403].includes(error.status)) clearAuth(res);
+      if (error.code === 'EMAIL_VERIFICATION_REQUIRED') return res.status(401).json({ error: error.message, code: error.code });
       throw error;
     }
     adminOtp.renew(req, res);

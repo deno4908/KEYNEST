@@ -203,6 +203,8 @@ export function createOperations(store) {
         );
     },
     async authorize(req, token) {
+      if (!demo && req.authUser && !req.authUser.email_confirmed_at)
+        throw Object.assign(new AppError('Hãy xác minh email trước khi tiếp tục.', 403), { code: 'EMAIL_VERIFICATION_REQUIRED' });
       const uid = req.user.id;
       // authorize_app_session checks suspension and revocation atomically.
       // Keep the separate check only for the in-memory demo implementation.

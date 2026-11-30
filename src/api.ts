@@ -1,5 +1,6 @@
 import { rejectRegion } from './region';
 import { publishDataChange } from './dataChanges';
+import { requestActionProof } from './action-proof';
 let accessToken: string | null = null;
 let initialized = false;
 let refreshing: Promise<boolean> | null = null;
@@ -47,12 +48,14 @@ export async function api<T>(
   // Private routes and every mutation still wait for authentication as before.
   const publicRead = (options.method || 'GET').toUpperCase() === 'GET' &&
     ['/config', '/products', '/categories', '/catalog', '/banners', '/promotions', '/announcements'].includes(path.split('?')[0]);
-  const recovery = ['/auth/reset/verify', '/auth/reset', '/auth/login-recovery/send', '/auth/login-recovery/verify'].includes(path);
+  const recovery = ['/auth/reset/verify', '/auth/reset', '/auth/login-recovery/send', '/auth/login-recovery/verify', '/auth/registration/resend', '/auth/registration/verify'].includes(path);
   if (!initialized && !publicRead && !recovery) await refreshAccess();
+  let actionProof: string | null = null;
   const send = async () => {
     const headers = new Headers(options.headers);
     if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
     headers.set('X-App-Request', 'keynest');
+    if (actionProof) headers.set('X-Action-Proof', actionProof);
     if (accessToken && !recovery) headers.set('Authorization', `Bearer ${accessToken}`);
     return fetch(`/api${path}`, {
     cache: 'no-store',
@@ -71,6 +74,10 @@ export async function api<T>(
     if (body.code === 'REGION_RESTRICTED') { accessToken = null; throw rejectRegion(); }
   }
   receiveToken(res);
+  if (res.status === 403 && body.code === 'ACTION_VERIFICATION_REQUIRED' && typeof options.body === 'string') {
+    actionProof = await requestActionProof(path, JSON.parse(options.body));
+    res = await send(); body = await res.json(); receiveToken(res);
+  }
   if (path === '/auth/logout' && res.ok) accessToken = null;
   if (path === '/auth/login' && (body.code === 'ADMIN_OTP_REQUIRED' || body.admin_otp_required || body.code === 'MFA_REQUIRED' || body.mfa_required)) {
     // Cosmetic only: the welcome still requires an authenticated /me response.

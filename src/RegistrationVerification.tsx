@@ -1,0 +1,58 @@
+import { useEffect, useState } from 'react';
+import { ArrowRight, LoaderCircle } from 'lucide-react';
+import { post } from './api';
+import { useStore } from './App';
+import type { User } from './types';
+import { Recaptcha } from './Recaptcha';
+import { VerificationCard, VerificationCodeInput } from './VerificationCard';
+import { showEmailWelcome } from './OAuthWelcome';
+
+export type PendingRegistration = { email: string; challenge?: string; sent?: boolean; message?: string };
+export function RegistrationVerification({ pending, captcha, back, close }: {
+  pending: PendingRegistration; captcha: { enabled: boolean; site_key: string | null } | null; back: () => void; close: () => void;
+}) {
+  const { setUser } = useStore();
+  const [challenge, setChallenge] = useState(pending.challenge || ''), [code, setCode] = useState('');
+  const [busy, setBusy] = useState(''), [error, setError] = useState(pending.sent === false ? pending.message || 'Chưa gửi được mã. Vui lòng gửi lại.' : ''), [success, setSuccess] = useState(false);
+  const [token, setToken] = useState(''), [captchaVersion, setCaptchaVersion] = useState(0);
+  const [until, setUntil] = useState(pending.challenge ? Date.now() + 60000 : 0), [now, setNow] = useState(Date.now());
+  useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 1000); return () => window.clearInterval(timer); }, []);
+  const remaining = Math.max(0, Math.ceil((until - now) / 1000));
+  const blocked = !!busy || !captcha || (captcha.enabled && !token);
+  async function submit(resend = false) {
+    if (blocked) return;
+    setBusy(resend ? 'sending' : 'verifying'); setError('');
+    try {
+      const headers: Record<string, string> = token ? { 'X-Captcha-Token': token } : {};
+      if (resend) {
+        const result = await post<PendingRegistration & { retry_after: number }>('/auth/registration/resend', { email: pending.email }, headers);
+        setChallenge(result.challenge || ''); setCode(''); setUntil(Date.now() + result.retry_after * 1000);
+        if (!result.sent) setError(result.message || 'Chưa gửi được email. Vui lòng thử lại.');
+      } else {
+        const result = await post<{ user: User }>('/auth/registration/verify', { challenge, code }, headers);
+        setSuccess(true);
+        await new Promise(resolve => window.setTimeout(resolve, 900));
+        setUser(result.user); close(); showEmailWelcome(true);
+      }
+    } catch (error) { setError((error as Error).message); }
+    finally { setBusy(''); setToken(''); setCaptchaVersion(n => n + 1); }
+  }
+  return <VerificationCard purpose="registration" kind="email" title={success ? 'Email đã được xác minh' : 'Xác minh email đăng ký'}
+    description={success ? 'Tài khoản của bạn đã sẵn sàng.' : <>Nhập mã xác nhận được gửi đến <strong>{pending.email}</strong>.</>}
+    stage={success ? 'success' : busy === 'verifying' ? 'verifying' : busy === 'sending' ? 'sending' : challenge ? 'sent' : 'ready'}
+    footer={<button type="button" disabled={!!busy || success} onClick={back}>Quay lại đăng nhập</button>}>
+    {!success && <>
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <form className="mfa-login-form" onSubmit={e => { e.preventDefault(); void submit(); }}>
+        {challenge && <><label htmlFor="registration-code">Mã xác nhận trong email</label>
+          <VerificationCodeInput id="registration-code" autoFocus autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6,10}" minLength={6} maxLength={10} placeholder="000000" required value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ''))} />
+          <p className="mfa-login-hint">Kiểm tra cả hộp thư rác. Mã chỉ dùng được một lần.</p></>}
+        {captcha?.enabled && captcha.site_key && <Recaptcha key={captchaVersion} siteKey={captcha.site_key} onToken={setToken} />}
+        {challenge && <button className="button" disabled={blocked || code.length < 6}>{busy === 'verifying' ? <><LoaderCircle className="verification-spinner" size={16} />Đang xác minh…</> : <>Xác minh và tiếp tục<ArrowRight size={16} /></>}</button>}
+        <button type="button" className="button button-outline" disabled={blocked || remaining > 0} onClick={() => void submit(true)}>
+          {busy === 'sending' ? 'Đang gửi mã…' : remaining ? `Gửi lại sau ${remaining}s` : challenge ? 'Gửi lại mã' : 'Gửi mã xác nhận'}
+        </button>
+      </form>
+    </>}
+  </VerificationCard>;
+}

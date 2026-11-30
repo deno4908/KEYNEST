@@ -15,6 +15,7 @@ import { config } from "./config.js";
 import { createOAuthRouter } from "./oauth.js";
 import { mfaRouter, needsMfa } from "./mfa.js";
 import { createAdminOtp } from "./admin-otp.js";
+import { createActionVerification } from './action-verification.js';
 import { createReceiptWorker } from './order-receipts.js';
 import { createPaymentRouting } from './payment-routing.js';
 import { sellersRouter, createSellers } from './sellers.js';
@@ -24,9 +25,9 @@ import { createPasswordRecovery } from "./password-recovery.js";
 import { createLoginProtection, recoveryEmailHash } from './login-protection.js';
 import { loginRecoveryRouter } from './login-recovery.js';
 import { createPasswordTransport } from './password-transport.js';
-import { createSupabaseNonceStore } from './request-nonces.js';
+import { createSupabaseNonceStore, createMemoryNonceStore } from './request-nonces.js';
 import { apiAccessGuard } from './api-access.js';
-import { registerSupabase } from "./registration.js";
+import { createRegistration } from "./registration.js";
 import { consentProof, accountConsentRecord } from './legal-consent.js';
 import { orderContract } from './order-contract.js';
 import { bearerToken, verifyBearer, sendSession, sessionMaxAge } from "./bearer.js";
@@ -191,7 +192,9 @@ function setAuth(res, s) {
   sendSession(res, s, cookieOpts);
 }
 const verifyCaptcha = captchaGuard(config.captcha);
-app.post(['/api/auth/login', '/api/auth/register', '/api/auth/forgot'], verifyCaptcha);
+app.post(['/api/auth/login', '/api/auth/register', '/api/auth/registration/resend', '/api/auth/registration/verify', '/api/auth/forgot'], verifyCaptcha);
+const actionNonces = config.mode === 'supabase' ? createSupabaseNonceStore(store) : createMemoryNonceStore();
+const registration = createRegistration({ config, store, makeAuthClient, nonceStore: actionNonces });
 const passwordTransport = createPasswordTransport(config.encryption, undefined, {
   ...(config.mode === 'supabase' ? { nonceStore: createSupabaseNonceStore(store), requireEncrypted: true } : {}),
 });
@@ -270,6 +273,9 @@ const admin = (req, res, next) =>
 const uuid = z.uuid();
 app.use('/api', apiAccessGuard({ auth, admin }));
 app.use('/api', apiLimits.authenticated);
+const actionVerification = createActionVerification({ config, store, makeAuthClient, nonceStore: actionNonces, limiter });
+app.use('/api', actionVerification.guard);
+app.use('/api/auth/action-verification', actionVerification.router);
 // Reuse the HTTP auth guard for socket delivery and commands, including session
 // revocation, account suspension, MFA and the admin email proof. Never retain
 // the HTTP request/socket or put a long-lived bearer token in a WebSocket URL.
@@ -296,6 +302,8 @@ export const chatLive = createChatLive({
   async command(topic, user, value) {
     if (topic.startsWith('order:')) {
       const input = conversationInput.parse(value);
+      if (['agree', 'refund'].includes(input.action))
+        throw new AppError('Xác nhận hoàn tiền qua giao diện giao dịch để xác minh lại danh tính.', 403);
       await sellerConversation(store, user.id, topic.slice(6), input.action, input.body, input.request_id);
       return;
     }
@@ -591,6 +599,8 @@ app.post("/api/auth/login", async (req, res) => {
       const client = makeAuthClient();
       const result = await client.auth.signInWithPassword(input);
       if (result.error) {
+        if (result.error.code === 'email_not_confirmed')
+          throw Object.assign(new AppError('Email chưa được xác minh. Hãy nhập mã xác nhận để hoàn tất đăng ký.', 403), { code: 'EMAIL_VERIFICATION_REQUIRED' });
         if (result.error.code === 'invalid_credentials') throw new AppError('Email hoặc mật khẩu không đúng.', 401);
         throw new AppError('Chưa thể đăng nhập. Kiểm tra xác minh email hoặc thử lại sau.', result.error.status >= 500 ? 503 : 400);
       }
@@ -618,9 +628,20 @@ app.post("/api/auth/register", async (req, res) => {
     demoSession(res, u.id);
     return res.json({ user: u });
   }
-  const result = await registerSupabase(store, makeAuthClient(), input);
-  if (result.session) setAuth(res, result.session);
-  res.json(result.user ? { user: result.user } : { message: result.message });
+  res.json(await registration.register(input));
+});
+app.post('/api/auth/registration/resend', async (req, res) => {
+  if (config.mode !== 'supabase') throw new AppError('Xác minh email cần Supabase Auth.', 400);
+  const input = z.object({ email }).strict().parse(req.body);
+  res.json(await registration.resend(input.email));
+});
+app.post('/api/auth/registration/verify', async (req, res) => {
+  if (config.mode !== 'supabase') throw new AppError('Xác minh email cần Supabase Auth.', 400);
+  const input = z.object({ challenge: z.string().min(32).max(4096), code: z.string().regex(/^\d{6,10}$/) }).strict().parse(req.body);
+  const result = await registration.verify(input);
+  adminOtp.clear(res);
+  setAuth(res, result.session);
+  res.json({ user: result.user });
 });
 app.post(
   "/api/auth/forgot",

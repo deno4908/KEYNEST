@@ -1,10 +1,14 @@
+import { ipKeyGenerator } from 'express-rate-limit';
+
 // One public catalog feed per Node process, shared by all connected browsers.
-export function createCatalogLive(load, { intervalMs = 10000, heartbeatMs = 15000, version, revalidateMs = 300000 } = {}) {
+export function createCatalogLive(load, { intervalMs = 10000, heartbeatMs = 15000, version, revalidateMs = 300000,
+  maxClients = 200, maxPerIp = 8, maxAgeMs = 300000 } = {}) {
   const clients = new Set();
+  const addresses = new Map(), cleanups = new Map();
   let snapshot = "", timer, heartbeat, running, pending = false, revision, loadedAt = 0, checkedAt = 0;
   const send = (client, message) => {
     if (client.destroyed || client.writableEnded) return;
-    if (client.writableLength > 1024 * 1024) return client.end();
+    if (client.writableLength > 1024 * 1024) return client.destroy();
     client.write(message);
   };
   const broadcast = message => { for (const client of clients) send(client, message); };
@@ -38,17 +42,46 @@ export function createCatalogLive(load, { intervalMs = 10000, heartbeatMs = 1500
   return {
     refresh,
     subscribe(req, res) {
+      // HEAD is metadata only and must never reserve a stream or trigger a load.
+      if (req.method === 'HEAD') return res.set('Content-Type', 'text/event-stream; charset=utf-8').end();
+      // req.ip comes from Express's configured trusted proxy, never raw XFF.
+      const address = ipKeyGenerator(req.ip || req.socket?.remoteAddress || '127.0.0.1', 64);
+      if (clients.size >= maxClients || (addresses.get(address) || 0) >= maxPerIp) {
+        return res.status(clients.size >= maxClients ? 503 : 429)
+          .set({ 'Retry-After': '30', 'Cache-Control': 'no-store' })
+          .json({ error: 'Có quá nhiều kết nối danh mục. Vui lòng thử lại sau.', code: 'CATALOG_CONNECTION_LIMIT' });
+      }
+      clients.add(res);
+      addresses.set(address, (addresses.get(address) || 0) + 1);
+      let expiry;
+      const cleanup = () => {
+        if (!clients.delete(res)) return;
+        clearTimeout(expiry);
+        cleanups.delete(res);
+        const remaining = (addresses.get(address) || 1) - 1;
+        if (remaining) addresses.set(address, remaining); else addresses.delete(address);
+        if (!clients.size) stop();
+      };
+      cleanups.set(res, cleanup);
+      res.once('close', cleanup);
+      res.once('error', () => { cleanup(); res.destroy(); });
+      expiry = setTimeout(() => {
+        res.end();
+        // Keep admission occupied until the transport closes. A peer which
+        // stops reading cannot retain a socket indefinitely after end().
+        if (clients.has(res)) {
+          expiry = setTimeout(() => res.destroy(), 1000);
+          expiry.unref?.();
+        }
+      }, maxAgeMs);
+      expiry.unref?.();
       res.set({
         'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-store',
         'X-Accel-Buffering': 'no',
       });
-      if (req.method === 'HEAD') return res.end();
       res.flushHeaders();
-      res.write('retry: 2000\n\n');
-      clients.add(res);
-      res.on('close', () => { clients.delete(res); if (!clients.size) stop(); });
-      res.on('error', () => { clients.delete(res); res.destroy(); if (!clients.size) stop(); });
+      res.write(`retry: ${5000 + Math.floor(Math.random() * 5000)}\n\n`);
       if (snapshot) send(res, `data: ${snapshot}\n\n`);
       if (!timer) {
         timer = setInterval(() => void refresh({ force: false }), intervalMs);
@@ -58,6 +91,6 @@ export function createCatalogLive(load, { intervalMs = 10000, heartbeatMs = 1500
       // Additional tabs share the current snapshot instead of re-reading Supabase.
       if (!snapshot || Date.now() - checkedAt >= intervalMs) void refresh({ force: false });
     },
-    close() { stop(); for (const client of clients) client.end(); clients.clear(); },
+    close() { stop(); for (const client of clients) { cleanups.get(client)?.(); client.end(); } },
   };
 }

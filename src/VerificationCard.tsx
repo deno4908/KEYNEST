@@ -5,9 +5,10 @@ import './verification.css';
 
 export type VerificationStage = 'loading' | 'ready' | 'sending' | 'sent' | 'verifying' | 'success';
 
-export function VerificationCard({ title, description, kind, stage, children, footer, aside = false, compact = false, className = '' }: {
+export function VerificationCard({ title, description, kind, stage, children, footer, aside = false, compact = false, className = '', purpose = 'account' }: {
   title: string; description: ReactNode; kind: 'email' | 'authenticator'; stage: VerificationStage;
   children: ReactNode; footer?: ReactNode; aside?: boolean; compact?: boolean; className?: string;
+  purpose?: 'account' | 'registration' | 'transaction';
 }) {
   const id = useId();
   const pending = stage === 'verifying' || stage === 'loading';
@@ -20,8 +21,8 @@ export function VerificationCard({ title, description, kind, stage, children, fo
       <span className="verification-aside-note"><ShieldCheck size={14} />Bảo vệ xuyên suốt phiên đăng nhập</span>
     </aside>}
     <section className="mfa-login-card verification-card" aria-labelledby={`${id}-title`} aria-describedby={`${id}-description`}>
-      <div className="verification-top"><span className="verification-wordmark"><b>//</b> KEYNEST</span><span className="verification-kicker">{compact ? 'BƯỚC 2 / 2' : 'XÁC MINH TÀI KHOẢN'}</span></div>
-      <div className="verification-progress" aria-label="Tiến trình đăng nhập"><span><Check size={12} />Đăng nhập</span><i /><span aria-current="step">{stage === 'success' ? <Check size={12} /> : <span className="verification-step-number">2</span>}Xác minh</span></div>
+      <div className="verification-top"><span className="verification-wordmark"><b>//</b> KEYNEST</span><span className="verification-kicker">{purpose === 'transaction' ? 'XÁC NHẬN GIAO DỊCH' : compact ? 'BƯỚC 2 / 2' : 'XÁC MINH TÀI KHOẢN'}</span></div>
+      <div className="verification-progress" aria-label="Tiến trình xác minh"><span><Check size={12} />{purpose === 'registration' ? 'Thông tin đăng ký' : purpose === 'transaction' ? 'Thông tin giao dịch' : 'Đăng nhập'}</span><i /><span aria-current="step">{stage === 'success' ? <Check size={12} /> : <span className="verification-step-number">2</span>}Xác minh</span></div>
       <div className="verification-emblem" aria-hidden="true">
         <div className="verification-emblem-icon"><Icon key={stage} size={26} strokeWidth={1.7} className={pending ? 'verification-spinner' : undefined} /></div>
       </div>

@@ -8,7 +8,7 @@ export function isPublicApi(method, path) {
       || /^\/products\/[^/]+(?:\/(?:reviews|comments))?$/.test(path)
       || /^\/media\/[^/]+$/.test(path);
   }
-  return method === 'POST' && ['/auth/login', '/auth/register', '/auth/forgot',
+  return method === 'POST' && ['/auth/login', '/auth/register', '/auth/registration/resend', '/auth/registration/verify', '/auth/forgot',
     '/auth/reset', '/auth/reset/verify', '/auth/login-recovery/send', '/auth/login-recovery/verify', '/auth/refresh', '/auth/logout',
     '/webhooks/pay2s', '/webhooks/sepay'].includes(path);
 }

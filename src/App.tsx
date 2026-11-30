@@ -5,6 +5,7 @@ import { TwoFactor } from "./TwoFactor";
 import { PasswordChangeAnimation } from './PasswordChangeAnimation';
 import { readRecoveryTicket, clearRecoveryTicket } from './recovery-ticket';
 import { useDataRefresh } from './useDataRefresh';
+import { ActionVerificationDialog } from './action-verification';
 import { useChatLive } from './useChatLive';
 import { PreorderNote } from './PreorderNote';
 import { HomeAnnouncements } from "./Announcements";
@@ -655,6 +656,7 @@ export function App() {
             </Routes>
           )}
           </Suspense>
+          <ActionVerificationDialog />
         </main>
         <footer>
           <div className="container footer-main">
