@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, ArrowRight, LoaderCircle } from 'lucide-react';
+import { ArrowLeft, ArrowRight, LoaderCircle, Mail } from 'lucide-react';
 import { post } from './api';
 import { useStore } from './App';
 import type { User } from './types';
@@ -38,15 +38,15 @@ export function RegistrationVerification({ pending, captcha, back, close }: {
     } catch (error) { setError((error as Error).message); }
     finally { setBusy(''); setToken(''); setCaptchaVersion(n => n + 1); }
   }
-  return <VerificationCard className="registration-verification" purpose="registration" kind="email" title={success ? 'Email đã được xác minh' : 'Xác minh email đăng ký'}
-    description={success ? 'Tài khoản của bạn đã sẵn sàng.' : <>Nhập mã xác nhận được gửi đến<strong className="registration-email">{pending.email}</strong></>}
+  return <VerificationCard className="registration-verification" purpose="registration" kind="email" title={success ? 'Email đã được xác minh' : 'Xác minh email'}
+    description={success ? 'Tài khoản của bạn đã sẵn sàng.' : <>{challenge ? 'Nhập mã xác nhận đã gửi đến' : 'Gửi mã xác nhận đến'}<strong className="registration-email"><Mail size={14} aria-hidden="true" /><span>{pending.email}</span></strong></>}
     stage={success ? 'success' : busy === 'verifying' ? 'verifying' : busy === 'sending' ? 'sending' : challenge ? 'sent' : 'ready'}
     footer={<button type="button" disabled={!!busy || success} onClick={back}><ArrowLeft size={14} aria-hidden="true" />Quay lại đăng nhập</button>}>
     {!success && <>
       <form className="mfa-login-form" onSubmit={e => { e.preventDefault(); void submit(); }}>
         {challenge && <><label htmlFor="registration-code">Mã xác nhận trong email</label>
           <VerificationCodeInput id="registration-code" autoFocus autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6,10}" minLength={6} maxLength={10} placeholder="000000" required disabled={!!busy} aria-invalid={!!error} aria-describedby={`registration-code-help${error ? ' registration-code-error' : ''}`} value={code} onChange={e => { setCode(e.target.value.replace(/\D/g, '')); setError(''); }} />
-          <p id="registration-code-help" className="mfa-login-hint">Bạn có thể dán mã trực tiếp. Mã chỉ dùng được một lần.</p></>}
+          <p id="registration-code-help" className="mfa-login-hint">Mã chỉ dùng một lần. Kiểm tra cả hộp thư rác.</p></>}
         {error && <p id="registration-code-error" className="form-error" role="alert">{error}</p>}
         {captcha?.enabled && captcha.site_key && <div className="registration-captcha"><Recaptcha key={captchaVersion} siteKey={captcha.site_key} onToken={setToken} /></div>}
         {challenge && <button className="button" disabled={blocked || code.length < 6}>{busy === 'verifying' ? <><LoaderCircle className="verification-spinner" size={16} />Đang xác minh…</> : <>Xác minh và tiếp tục<ArrowRight size={16} /></>}</button>}
@@ -58,7 +58,6 @@ export function RegistrationVerification({ pending, captcha, back, close }: {
           {busy === 'sending' ? <><LoaderCircle className="verification-spinner" size={16} />Đang gửi mã…</> : <>Gửi mã xác nhận<ArrowRight size={16} /></>}
         </button>}
       </form>
-      {challenge && <p className="registration-delivery-hint">Nếu chưa thấy email, hãy kiểm tra hộp thư rác.</p>}
     </>}
   </VerificationCard>;
 }

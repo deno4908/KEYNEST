@@ -24,7 +24,7 @@ test('registration waits for the email OTP, rejects a wrong code and completes o
   await auth.locator('input[type="password"]').nth(1).fill('RegisterTest123!');
   for (const checkbox of await auth.getByRole('checkbox').all()) await checkbox.check();
   await auth.locator('button[type="submit"],button.auth-submit').click();
-  await expect(page.getByRole('heading', { name: 'Xác minh email đăng ký' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Xác minh email', exact: true, level: 1 })).toBeVisible();
   await page.screenshot({ path: '.data/security-changes/registration.png', animations: 'disabled' });
   await expect(page.getByRole('button', { name: 'Tài khoản của Verified User' })).toHaveCount(0);
   await page.getByLabel('Mã xác nhận trong email').fill('000000');
@@ -60,7 +60,7 @@ test('the signup form shows the disposable email rejection without opening OTP v
   expect(response.status()).toBe(400); expect((await response.json()).code).toBe('DISPOSABLE_EMAIL');
   await expect(dialog.getByRole('alert')).toContainText('Email tạm thời không được hỗ trợ');
   await expect(dialog.getByLabel('Email', { exact: true })).toHaveValue('temporary@euploading.com');
-  await expect(page.getByRole('heading', { name: 'Xác minh email đăng ký' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Xác minh email', exact: true, level: 1 })).toHaveCount(0);
 });
 
 for (const width of [1280, 390, 320]) test(`registration fits with CAPTCHA and still requires a fresh token after a wrong OTP (${width}px)`, async ({ page }) => {
