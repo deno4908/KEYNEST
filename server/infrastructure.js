@@ -1,17 +1,20 @@
 import { Kafka, logLevel, Partitioners } from "kafkajs";
 import { createClient } from "redis";
 import { createRedisTokenBucket, rateLimitUnavailable } from './token-bucket.js';
+import { createRedisPublicCache, publicCacheLimits } from './public-cache.js';
 import { z } from "zod";
 import { bankTransaction } from "./bank-payments.js";
 import { bankSourceEnabled } from './payment-routing.js';
 import { AppError, digest, webhookCode } from "./security.js";
 
 export function infrastructureConfig(env = process.env) {
-  const enabled = (name) =>
-    z.enum(["true", "false"]).parse(env[name] || "false") === "true";
+  const enabled = (name, fallback = "false") =>
+    z.enum(["true", "false"]).parse(env[name] || fallback) === "true";
   const cfg = {
     kafka: enabled("KAFKA_ENABLED"),
     redis: enabled("REDIS_ENABLED"),
+    redisCache: enabled('REDIS_CACHE_ENABLED', 'true'),
+    cacheNamespace: digest(env.SUPABASE_URL || env.APP_MODE || 'default').slice(0, 16),
     brokers: (env.KAFKA_BROKERS || "localhost:9092")
       .split(",")
       .map((s) => s.trim()),
@@ -176,29 +179,30 @@ export async function createInfrastructure(
       "Không kết nối được Kafka/Redis. Kiểm tra cấu hình hạ tầng.",
     );
   }
+  const sendRedisCommand = async args => {
+    try {
+      if (!redis.isReady) throw new Error("offline");
+      return await redis.sendCommand(args, { timeout: 500 });
+    } catch (error) {
+      // Preserve only this safe marker so Lua scripts can reload after restart.
+      if (error?.message?.startsWith("NOSCRIPT")) throw new Error("NOSCRIPT No matching script");
+      throw rateLimitUnavailable();
+    }
+  };
+  const cacheEnabled = cfg.redis && cfg.redisCache !== false;
   return {
     producer,
-    consumeRateToken: redis ? createRedisTokenBucket({
-        prefix: `${cfg.prefix}tb:v1:`,
-        sendCommand: async args => {
-          try {
-            if (!redis.isReady) throw new Error("offline");
-            return await redis.sendCommand(args, { timeout: 500 });
-          } catch (error) {
-            // Redis may lose its script cache after restart/failover. Preserve
-            // only this safe marker so the bucket can reload and retry the Lua.
-            if (error?.message?.startsWith("NOSCRIPT"))
-              throw new Error("NOSCRIPT No matching script");
-            throw rateLimitUnavailable();
-          }
-        },
-      }) : undefined,
+    consumeRateToken: redis ? createRedisTokenBucket({ prefix: `${cfg.prefix}tb:v1:`, sendCommand: sendRedisCommand }) : undefined,
+    publicCache: cacheEnabled ? createRedisPublicCache({ sendCommand: sendRedisCommand,
+      prefix: `${cfg.prefix}public:v1:${cfg.cacheNamespace || 'default'}:` }) : undefined,
     status: () => ({
       kafka_enabled: cfg.kafka,
       redis_enabled: cfg.redis,
       redis_ready: !cfg.redis || !!redis?.isReady,
       rate_limit_algorithm: 'token-bucket',
       rate_limit_store: cfg.redis ? 'redis' : 'memory',
+      public_cache_store: cacheEnabled ? 'redis' : 'memory',
+      public_cache_limits: publicCacheLimits,
       payment_processing: cfg.kafka ? "queued" : "direct",
     }),
     async close() {

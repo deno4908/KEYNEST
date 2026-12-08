@@ -37,7 +37,7 @@ import { captchaGuard } from './captcha.js';
 import { accountRouter, strongPassword } from "./accounts.js";
 import { catalogQuery } from "./catalog.js";
 import { createCatalogLive } from "./catalog-live.js";
-import { createPublicReadCache } from './read-budget.js';
+import { createPublicDataCache } from './public-cache.js';
 import { createSteamArt } from './steam-art.js';
 import { categoryId, createCategories, categoriesRouter } from './categories.js';
 import { deleteAdminRecord } from './admin-deletion.js';
@@ -98,7 +98,7 @@ const paymentIngress = createPaymentIngress({
 export const operations = createOperations(store);
 const categoryStore = createCategories(store);
 export const app = express();
-const publicCache = createPublicReadCache();
+const publicCache = createPublicDataCache({ shared: infrastructure.publicCache });
 const publicRead = (key, load) => config.mode === 'supabase' ? publicCache.get(key, load) : load();
 const publicProducts = () => publicRead('products', async () => {
   await store.expire();
@@ -112,7 +112,7 @@ let catalogRevision;
 const catalogLive = createCatalogLive(publicProducts, {
   version: config.mode === 'supabase' ? async () => {
     const revision = await store.catalogVersion();
-    if (revision === null || (catalogRevision !== undefined && revision !== catalogRevision)) publicCache.clear();
+    if (revision === null || (catalogRevision !== undefined && revision !== catalogRevision)) await publicCache.clear();
     catalogRevision = revision;
     return revision;
   } : undefined,
@@ -121,7 +121,7 @@ app.use((req, res, next) => {
   if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) &&
       /^\/api\/(?:orders|admin|seller|webhooks|demo\/pay)(?:\/|$)/.test(req.path)) {
     res.on('finish', () => {
-      if (res.statusCode < 400) { publicCache.clear(); void catalogLive.refresh(); }
+      if (res.statusCode < 400) void publicCache.clear().then(() => catalogLive.refresh());
     });
   }
   next();
@@ -341,9 +341,9 @@ app.use('/api', (req, res, next) => {
 });
 app.use('/api', passwordTransport.middleware.bind(passwordTransport));
 app.use("/api/auth/mfa", mfaRouter({ config, auth, limiter, setAuth }));
-app.use('/api', categoriesRouter({ categories: categoryStore, auth, admin, limiter, store }));
+app.use('/api', categoriesRouter({ categories: categoryStore, auth, admin, limiter, store, publicRead }));
 app.use("/api/auth/admin-otp", adminOtp.router({ auth, limiter }));
-app.use("/api", operationsRouter({ operations, auth, admin, limiter }));
+app.use("/api", operationsRouter({ operations, auth, admin, limiter, publicRead }));
 app.use(
   "/api",
   mediaRouter({ store, mode: config.mode, auth, admin, limiter }),

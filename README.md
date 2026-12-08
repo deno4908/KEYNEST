@@ -58,7 +58,7 @@ flowchart LR
     API --> Storage[Supabase Storage]
     API --> Bank[Tingee / Pay2S / SePay]
     API --> Mail[Brevo: biên nhận]
-    API -. tùy chọn .-> Redis[Redis: rate limit dùng chung]
+    API -. tùy chọn .-> Redis[Redis: rate limit và cache công khai]
     API -. tùy chọn .-> Kafka[Kafka: sự kiện thanh toán]
     Kafka --> Worker[Payment worker]
     Worker --> DB
@@ -179,7 +179,7 @@ Bảng nghiệp vụ có RLS và giới hạn quyền trực tiếp `anon`/`auth
 | Proxy | `TRUST_PROXY=0` nếu gọi Node trực tiếp; tăng theo topology proxy thực sự tin cậy |
 | Kafka | `KAFKA_ENABLED`, `KAFKA_BROKERS`, `KAFKA_PAYMENT_TOPIC`, `KAFKA_PAYMENT_GROUP`, `KAFKA_CLIENT_ID`, `KAFKA_WORKER_CONCURRENCY`, `KAFKA_SSL`, `KAFKA_USERNAME`, `KAFKA_PASSWORD`, `KAFKA_SASL_MECHANISM` |
 | Topic | `KAFKA_TOPIC_REPLICATION_FACTOR`, `KAFKA_TOPIC_MIN_ISR`; giá trị 1 của bản mẫu cho local một broker |
-| Redis | `REDIS_ENABLED`, `REDIS_URL`, `REDIS_PREFIX`; tắt thì giới hạn trong RAM một API process |
+| Redis | `REDIS_ENABLED`, `REDIS_URL` hoặc `REDIS_SOCKET`, `REDIS_PREFIX`, `REDIS_CACHE_ENABLED`; tắt thì giới hạn/cache công khai trong RAM một API process |
 | Biên nhận | `ORDER_RECEIPTS_ENABLED`, `BREVO_API_KEY`, `ORDER_RECEIPTS_FROM`; API key khác SMTP của Supabase |
 | Footer | `VITE_DISCORD_URL`, `VITE_FACEBOOK_URL`; sửa thì restart Vite/build lại production |
 
@@ -288,15 +288,19 @@ Mã giao dịch dạng `KN` + 16 ký tự hex. Kiểm tra tài khoản/nội dun
 
 Mặc định tắt. [compose.infrastructure.yml](compose.infrastructure.yml) phục vụ local. Sau cấu hình broker: `npm run infra:topics`, `npm run infra:status`, `npm run test:infra`. Bật Kafka ở Supabase thì chạy thêm `npm run worker:payments` hoặc service worker.
 
-Sự kiện phân vùng theo thanh toán/tài khoản; consumer commit offset sau RPC thành công. Database chống trùng khi phát lại, không phải bảo đảm exactly-once toàn hệ thống. Redis dùng rate limit chung; đã bật mà lỗi có thể trả 503 thay vì bỏ giới hạn. Compose một broker/replica không phải production dự phòng.
+Sự kiện phân vùng theo thanh toán/tài khoản; consumer commit offset sau RPC thành công. Database chống trùng khi phát lại, không phải bảo đảm exactly-once toàn hệ thống. Redis dùng rate limit và cache công khai chung; đã bật mà lỗi có thể trả 503 thay vì bỏ giới hạn request. Compose một broker/replica không phải production dự phòng.
 
-### Redis và Token Bucket trên VPS 1 CPU / 1 GB
+### Redis, Token Bucket và cache trên VPS 1 CPU / 1 GB
 
 API dùng Token Bucket: bucket chung có tối đa **60 request dự trữ/IP**, nạp lại **2 lượt/giây** (1 lượt mỗi 500 ms, tương đương 120 lượt/phút khi dùng liên tục), nạp đầy trong 30 giây. Header policy của bucket chung là `"general";q=60;w=30`. Đăng nhập vẫn có tối đa 20 lượt dự trữ, thêm 1 lượt mỗi 45 giây; đăng ký có 5 lượt, thêm 1 lượt mỗi 180 giây. Không có đợt reset toàn bộ khi qua ranh giới phút. Ngân sách IP chạy trước parser/xác thực, tài khoản đã xác thực có thêm ngân sách riêng cho thao tác nhạy cảm. Session và webhook có nhóm riêng; lỗi request vẫn tiêu hao token. HTTP 429 giữ `RATE_LIMITED`, `retry_after`, `Retry-After` và các header `RateLimit`.
 
 Redis dùng Lua nguyên tử và đồng hồ Redis, chia sẻ ngân sách qua các tiến trình/lần restart Node. Khóa chỉ chứa hash danh tính, tự hết hạn khi đã nạp đầy; request bị từ chối không kéo dài TTL. Redis tắt thì dùng bộ nhớ tối đa 10.000 khóa/process; Redis đã bật mà lỗi, đầy bộ nhớ hoặc timeout thì trả 503, không tự chuyển sang RAM và làm mất giới hạn. Kết nối giới hạn 128 lệnh chờ, mỗi lệnh tối đa 500 ms.
 
-Sau khi deploy bản mã có `server/token-bucket.js`, **tự chạy trên VPS bằng tài khoản có sudo/root**:
+Khi `REDIS_ENABLED=true`, cache Redis mặc định bật (`REDIS_CACHE_ENABLED=true`) trong chế độ Supabase. Cache chỉ chứa sản phẩm, danh mục, bộ lọc catalog, khuyến mãi, banner và thông báo công khai. TTL **10 giây**, tối đa **64 mục**, tổng payload **4 MiB**, mỗi mục tối đa **512 KiB**; payload lớn hơn vẫn trả từ database nhưng không lưu Redis. Đọc cache không gia hạn TTL. Khóa cache tách theo database Supabase và chỉ chứa hash bộ lọc/định danh. Tài khoản, phiên, ví, đơn hàng, trạng thái thanh toán, mã hàng và quyết định phân quyền luôn đọc trực tiếp; `GET /api/products?fresh=1` vẫn bỏ qua cache.
+
+Thao tác ghi thành công qua API đơn hàng, admin, seller, webhook hoặc demo thanh toán xóa cache chung; kết quả truy vấn cũ đang chạy không được ghi đè sau khi xóa. Thay đổi trực tiếp trong database có thể cần tối đa 10 giây để hiện trên lần đọc tiếp theo. Cache chỉ phục vụ hiển thị, checkout/thanh toán vẫn kiểm tra database. Cache loại mục cũ trong vùng riêng khi đủ dung lượng, giữ `noeviction` cho toàn Redis để không xóa bộ đếm Token Bucket. Lỗi riêng ở cache dùng cache RAM có giới hạn; lỗi Redis ở bộ giới hạn request vẫn trả 503. Có thể đặt `REDIS_CACHE_ENABLED=false` và restart API để chỉ dùng Redis cho rate limit.
+
+Sau khi deploy bản mã có `server/token-bucket.js` và `server/public-cache.js`, **tự chạy trên VPS bằng tài khoản có sudo/root** (đã cài Redis theo cấu hình này thì cache tự bật khi deploy, không cần cài lại):
 
 ```bash
 sudo bash /opt/keynest/current/deploy/redis/install.sh
@@ -305,11 +309,11 @@ sudo redis-cli -s /run/keynest-redis/redis.sock ping
 curl -fsS http://127.0.0.1:3001/api/health
 ```
 
-Installer dành cho Ubuntu/Debian cài Redis từ kho hệ điều hành, tạo service tự khởi động `keynest-redis`, chỉ mở Unix socket `/run/keynest-redis/redis.sock` cho nhóm `keynest`. `maxmemory 32mb`, `noeviction`, `MemoryHigh=64M`, `MemoryMax=96M`, tối đa 128 client. Chỉ số `maxmemory` không phải tổng RSS của tiến trình; giới hạn systemd bao gồm phần overhead. Cấu hình này dành cho bộ đếm tạm thời, không lưu tài khoản/phiên/thanh toán; tắt RDB/AOF nên restart Redis sẽ reset ngân sách. Không cần mở cổng 6379.
+Installer dành cho Ubuntu/Debian cài Redis từ kho hệ điều hành, tạo service tự khởi động `keynest-redis`, chỉ mở Unix socket `/run/keynest-redis/redis.sock` cho nhóm `keynest`. `maxmemory 32mb`, `noeviction`, `MemoryHigh=64M`, `MemoryMax=96M`, tối đa 128 client. Chỉ số `maxmemory` không phải tổng RSS của tiến trình; giới hạn systemd bao gồm phần overhead. Cấu hình này dành cho bộ đếm và cache công khai tạm thời, không lưu tài khoản/phiên/thanh toán; tắt RDB/AOF nên restart Redis sẽ reset ngân sách và làm rỗng cache. Không cần mở cổng 6379.
 
-Installer sao lưu `.env`, chỉ cập nhật `REDIS_ENABLED=true` và `REDIS_SOCKET`, rồi restart API và kiểm tra health; lỗi kích hoạt thì khôi phục `.env` trước đó. Redis được cài mới sẽ tắt instance TCP mặc định để tránh chạy hai bản; instance Redis có từ trước được giữ nguyên. Không cần migration Supabase. Theo dõi RAM/lỗi bằng `sudo systemctl show keynest-redis -p MemoryCurrent -p MemoryMax` và `sudo journalctl -u keynest-redis -n 50 --no-pager`. Trạng thái store/thuật toán nằm trong API quản trị `/api/admin/bank-payments/status`.
+Installer sao lưu `.env`, chỉ cập nhật `REDIS_ENABLED=true` và `REDIS_SOCKET`, rồi restart API và kiểm tra health; lỗi kích hoạt thì khôi phục `.env` trước đó. Redis được cài mới sẽ tắt instance TCP mặc định để tránh chạy hai bản; instance Redis có từ trước được giữ nguyên. Không cần migration Supabase. Theo dõi RAM/lỗi bằng `sudo systemctl show keynest-redis -p MemoryCurrent -p MemoryMax` và `sudo journalctl -u keynest-redis -n 50 --no-pager`. Trạng thái store/thuật toán và `public_cache_store`, `public_cache_limits` nằm trong API quản trị `/api/admin/bank-payments/status`.
 
-CI chạy thử trên Redis thật: nhiều client đồng thời, nạp lại token, TTL, mất script cache, reconnect và hết bộ nhớ. Để chạy riêng trên Linux với **Redis test dùng một lần**, đặt `REDIS_TEST_SOCKET=/duong/dan/redis-test.sock node --test tests/token-bucket-redis.test.js`. Bộ test có `SCRIPT FLUSH` và tạm đổi `maxmemory`, không trỏ vào Redis production.
+CI chạy thử trên Redis thật: nhiều client đồng thời, nạp lại token, TTL, mất script cache, reconnect và hết bộ nhớ; thêm cache chung, xóa cache, chặn kết quả cũ, giới hạn mục/byte và tách ngân sách rate limit. Để chạy riêng trên Linux với **Redis test dùng một lần**, đặt `REDIS_TEST_SOCKET=/duong/dan/redis-test.sock` trước từng lệnh `node --test tests/token-bucket-redis.test.js` và `node --test tests/public-cache-redis.test.js`, chạy lần lượt. Bộ test có `SCRIPT FLUSH` và tạm đổi `maxmemory`, không trỏ vào Redis production.
 
 <a id="realtime"></a>
 ## Chat và cập nhật trực tiếp

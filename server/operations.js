@@ -611,10 +611,10 @@ export function createOperations(store) {
   };
 }
 
-export function operationsRouter({ operations: ops, auth, admin, limiter }) {
+export function operationsRouter({ operations: ops, auth, admin, limiter, publicRead = (key, load) => load() }) {
   const router = Router();
   router.get("/announcements", async (req, res) =>
-    res.json(await ops.announcements()),
+    res.json(await publicRead('announcements', () => ops.announcements())),
   );
   router.get("/me/sessions", auth, async (req, res) =>
     res.json(await ops.sessions(req.user.id, req.sessionId)),

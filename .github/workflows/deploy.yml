@@ -33,13 +33,14 @@ jobs:
       - run: npm run check:repo
       - run: npm audit --omit=dev --audit-level=high
       - run: npm test
-      - name: Test token buckets against real Redis
+      - name: Test token buckets and public cache against real Redis
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends redis-server redis-tools
           redis-server deploy/redis/redis.conf --unixsocket /tmp/keynest-test-redis.sock --pidfile /tmp/keynest-test-redis.pid --dir /tmp --daemonize yes
+          trap 'redis-cli -s /tmp/keynest-test-redis.sock shutdown nosave' EXIT
           REDIS_TEST_SOCKET=/tmp/keynest-test-redis.sock node --test tests/token-bucket-redis.test.js
-          redis-cli -s /tmp/keynest-test-redis.sock shutdown nosave
+          REDIS_TEST_SOCKET=/tmp/keynest-test-redis.sock node --test tests/public-cache-redis.test.js
       - run: npm run test:db
       - run: npm run build
         env:

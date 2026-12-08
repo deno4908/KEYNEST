@@ -32,9 +32,9 @@ export function createCategories(store) {
     },
   };
 }
-export function categoriesRouter({ categories, auth, admin, limiter, store }) {
+export function categoriesRouter({ categories, auth, admin, limiter, store, publicRead = (key, load) => load() }) {
   const router = Router();
-  router.get('/categories', async (req,res) => res.json(await categories.list()));
+  router.get('/categories', async (req,res) => res.json(await publicRead('categories', () => categories.list())));
   router.use('/admin/categories', auth, admin, limiter(30,60000,'categories-write'));
   const fields = { name: z.string().trim().min(2).max(60), sort_order: z.number().int().min(0).max(9999).default(0) };
   router.post('/admin/categories', async (req,res) => {

@@ -319,5 +319,28 @@ test('Redis Unix socket takes precedence, queue is bounded and disabled means ex
   const local = await createInfrastructure(infrastructureConfig({}));
   assert.equal(local.consumeRateToken, undefined);
   assert.equal(local.status().rate_limit_store, 'memory');
+  assert.equal(local.publicCache, undefined);
+  assert.equal(local.status().public_cache_store, 'memory');
   await local.close();
+});
+
+test('public cache defaults to Redis only when enabled, can be disabled separately and isolates databases', async () => {
+  const cloud = infrastructureConfig({ REDIS_ENABLED: 'true', SUPABASE_URL: 'https://project.supabase.co' });
+  const selfHosted = infrastructureConfig({ REDIS_ENABLED: 'true', SUPABASE_URL: 'https://database.example.org' });
+  assert.equal(cloud.redisCache, true);
+  assert.notEqual(cloud.cacheNamespace, selfHosted.cacheNamespace);
+  assert.equal(cloud.cacheNamespace, infrastructureConfig({ SUPABASE_URL: 'https://project.supabase.co' }).cacheNamespace);
+  assert.match(cloud.cacheNamespace, /^[a-f0-9]{16}$/);
+  assert.throws(() => infrastructureConfig({ REDIS_CACHE_ENABLED: 'yes' }));
+  const redisFactory = () => ({ on() {}, connect: async () => {}, isReady: true, isOpen: false });
+  const enabled = await createInfrastructure(cloud, { redisFactory });
+  assert.equal(typeof enabled.publicCache.read, 'function');
+  assert.equal(enabled.status().public_cache_store, 'redis');
+  assert.equal(enabled.status().public_cache_limits.maxBytes, 4 * 1024 * 1024);
+  await enabled.close();
+  const disabled = await createInfrastructure({ ...cloud, redisCache: false }, { redisFactory });
+  assert.equal(disabled.publicCache, undefined);
+  assert.equal(disabled.status().public_cache_store, 'memory');
+  assert.equal(typeof disabled.consumeRateToken, 'function', 'disabling cache keeps Redis rate limiting enabled');
+  await disabled.close();
 });
