@@ -9,8 +9,13 @@ source_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 test -s "$base/.env"
 test -s "$base/current/server/token-bucket.js" || { echo 'Deploy the token bucket release first.' >&2; exit 1; }
 getent passwd keynest > /dev/null
+[[ ! -L "$base/deploy.lock" ]] || { echo 'Unexpected deployment lock symlink.' >&2; exit 1; }
 exec 9>"$base/deploy.lock"
 flock -w 300 9
+# Root performs this installation; later GitHub releases acquire the same lock
+# as keynest. Preserve the inode while making it writable by that account.
+chown keynest:keynest "$base/deploy.lock"
+chmod 0600 "$base/deploy.lock"
 export DEBIAN_FRONTEND=noninteractive
 redis_preexisting=false
 if dpkg-query -W -f='${Status}' redis-server 2>/dev/null | grep -qx 'install ok installed'; then redis_preexisting=true; fi
@@ -30,13 +35,14 @@ After=keynest-redis.service
 UNIT
 systemctl daemon-reload
 systemctl enable --now keynest-redis.service
-for attempt in {1..20}; do
+for _ in {1..20}; do
   if [[ "$(redis-cli -s /run/keynest-redis/redis.sock ping 2>/dev/null)" == PONG ]]; then break; fi
   sleep 1
 done
 [[ "$(redis-cli -s /run/keynest-redis/redis.sock ping)" == PONG ]]
 backup="$(mktemp "$base/.env.before-redis-XXXXXXXX")"
 cp -p -- "$base/.env" "$backup"
+# shellcheck disable=SC2329
 rollback() {
   local result=$?
   if [[ "$result" != 0 ]]; then
@@ -53,7 +59,8 @@ path = sys.argv[1]
 metadata = os.stat(path)
 with open(path, encoding='utf-8') as stream:
     text = stream.read()
-values = {'REDIS_ENABLED': 'true', 'REDIS_SOCKET': '/run/keynest-redis/redis.sock'}
+values = {'REDIS_ENABLED': 'true', 'REDIS_SOCKET': '/run/keynest-redis/redis.sock',
+          'REDIS_CACHE_ENABLED': 'true'}
 for key, value in values.items():
     pattern = r'(?m)^\s*(?:export\s+)?' + key + r'\s*=.*$'
     text = re.sub(pattern, key + '=' + value, text) if re.search(pattern, text) else text.rstrip() + '\n' + key + '=' + value + '\n'
@@ -70,10 +77,11 @@ finally:
     if os.path.exists(temporary): os.unlink(temporary)
 PY
 systemctl restart keynest
-for attempt in {1..25}; do
+for _ in {1..25}; do
   if curl --fail --silent --max-time 3 http://127.0.0.1:3001/api/health > /dev/null; then
     trap - EXIT
     echo 'Redis active: Unix socket only, maxmemory 32 MB, process ceiling 96 MB.'
+    echo 'Redis token buckets and bounded public data cache enabled.'
     echo 'KEYNEST API healthy. Previous environment saved in /opt/keynest/.env.before-redis-*.'
     exit 0
   fi
