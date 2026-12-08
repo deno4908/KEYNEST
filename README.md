@@ -292,7 +292,7 @@ Sự kiện phân vùng theo thanh toán/tài khoản; consumer commit offset sa
 
 ### Redis và Token Bucket trên VPS 1 CPU / 1 GB
 
-API dùng Token Bucket: dung lượng bằng hạn mức hiện tại, nạp lại đều theo thời gian. Ví dụ đăng nhập có tối đa 20 lượt dự trữ, thêm 1 lượt mỗi 45 giây; đăng ký có 5 lượt, thêm 1 lượt mỗi 180 giây. Không có đợt reset toàn bộ khi qua ranh giới phút. Ngân sách IP chạy trước parser/xác thực, tài khoản đã xác thực có thêm ngân sách riêng cho thao tác nhạy cảm. Session và webhook có nhóm riêng; lỗi request vẫn tiêu hao token. HTTP 429 giữ `RATE_LIMITED`, `retry_after`, `Retry-After` và các header `RateLimit`.
+API dùng Token Bucket: bucket chung có tối đa **60 request dự trữ/IP**, nạp lại **2 lượt/giây** (1 lượt mỗi 500 ms, tương đương 120 lượt/phút khi dùng liên tục), nạp đầy trong 30 giây. Header policy của bucket chung là `"general";q=60;w=30`. Đăng nhập vẫn có tối đa 20 lượt dự trữ, thêm 1 lượt mỗi 45 giây; đăng ký có 5 lượt, thêm 1 lượt mỗi 180 giây. Không có đợt reset toàn bộ khi qua ranh giới phút. Ngân sách IP chạy trước parser/xác thực, tài khoản đã xác thực có thêm ngân sách riêng cho thao tác nhạy cảm. Session và webhook có nhóm riêng; lỗi request vẫn tiêu hao token. HTTP 429 giữ `RATE_LIMITED`, `retry_after`, `Retry-After` và các header `RateLimit`.
 
 Redis dùng Lua nguyên tử và đồng hồ Redis, chia sẻ ngân sách qua các tiến trình/lần restart Node. Khóa chỉ chứa hash danh tính, tự hết hạn khi đã nạp đầy; request bị từ chối không kéo dài TTL. Redis tắt thì dùng bộ nhớ tối đa 10.000 khóa/process; Redis đã bật mà lỗi, đầy bộ nhớ hoặc timeout thì trả 503, không tự chuyển sang RAM và làm mất giới hạn. Kết nối giới hạn 128 lệnh chờ, mỗi lệnh tối đa 500 ms.
 

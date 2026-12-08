@@ -1,4 +1,5 @@
 import { withLegalConsent } from './helpers/legal.js';
+import { createPacedFetch } from './helpers/paced-fetch.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -9,9 +10,11 @@ process.env.NODE_ENV = 'test';
 process.env.APP_MODE = 'demo';
 const dir = mkdtempSync(join(tmpdir(), 'keynest-authz-'));
 process.env.DEMO_DATA_PATH = join(dir, 'store.json');
+const fetch = createPacedFetch();
 const { app, store } = await import('../server/index.js');
 
 test('every registered admin endpoint rejects anonymous and customer access', async (t) => {
+  t.after(() => fetch.restore());
   const server = app.listen(0, '127.0.0.1');
   await new Promise((r) => server.once('listening', r));
   t.after(() => {

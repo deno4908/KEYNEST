@@ -4,9 +4,9 @@ import express from 'express';
 import { createApiLimits } from '../server/rate-limits.js';
 import { createMemoryTokenBucket } from '../server/token-bucket.js';
 
-async function fixture(t) {
+async function fixture(t, { clock = () => 0 } = {}) {
   const app = express();
-  const limits = createApiLimits({ consume: createMemoryTokenBucket({ clock: () => 0 }) });
+  const limits = createApiLimits({ consume: createMemoryTokenBucket({ clock }) });
   let parsed = 0;
   app.use('/api', limits.early);
   app.use(express.json({ limit: '100kb', inflate: false, verify: () => { parsed++; } }));
@@ -101,11 +101,18 @@ test('financial admin actions share one budget, while profile and general admin 
 });
 
 test('payment status allows normal QR polling, shares quota across IDs and counts HEAD', async t => {
-  const { request } = await fixture(t);
+  let now = 0;
+  const { request } = await fixture(t, { clock: () => now });
   for (let i = 0; i < 60; i++) {
     assert.equal((await request(`/payments/${i}`, { method: i % 2 ? 'HEAD' : 'GET' })).status, 200);
   }
-  await limited(await request('/PAYMENTS/another-id/', { method: 'GET' }));
+  // Refill one general token while the account's 60/minute bucket still has
+  // less than one token. This checks the payment policy independently.
+  now = 500;
+  const blocked = await request('/PAYMENTS/another-id/', { method: 'GET' });
+  await limited(blocked);
+  assert.ok(blocked.headers.get('RateLimit').includes('"payment-status-user";r=0'));
+  now = 1000;
   assert.equal((await request('/payments/another-id', { method: 'GET', user: 'b' })).status, 200);
   assert.equal((await request('/auth/logout')).status, 200);
 });
@@ -123,10 +130,10 @@ test('early IP budget bounds auth work even when the attacker rotates valid acco
 
 test('general exhaustion leaves session control and authenticated webhooks in independent buckets', async t => {
   const { request, parsed } = await fixture(t);
-  for (let i = 0; i < 240; i++) assert.equal((await request('/unknown', { body: '{invalid' })).status, 400);
-  assert.equal(parsed(), 240);
+  for (let i = 0; i < 60; i++) assert.equal((await request('/unknown', { body: '{invalid' })).status, 400);
+  assert.equal(parsed(), 60);
   await limited(await request('/unknown', { body: '{invalid' }));
-  assert.equal(parsed(), 240);
+  assert.equal(parsed(), 60);
   for (const path of ['/auth/logout', '/auth/refresh', '/auth/mfa/verify', '/auth/admin-otp/verify']) {
     assert.equal((await request(path)).status, 200);
   }
@@ -135,6 +142,28 @@ test('general exhaustion leaves session control and authenticated webhooks in in
   assert.equal((await request('/webhooks/pay2s')).status, 401);
   assert.equal((await request('/WEBHOOKS/SEPAY/')).status, 401);
   await limited(await request('/webhooks/pay2s', { method: 'GET' }));
+});
+
+test('general bucket permits a 60-request burst, refills every 500ms and caps saved credit at 60', async t => {
+  let now = 0;
+  const { request } = await fixture(t, { clock: () => now });
+  for (let i = 0; i < 60; i++) {
+    const response = await request('/products', { method: 'GET' });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('RateLimit-Policy'), '"general";q=60;w=30');
+  }
+  await limited(await request('/products', { method: 'GET' }));
+  now = 499;
+  await limited(await request('/products', { method: 'GET' }));
+  now = 500;
+  assert.equal((await request('/products', { method: 'GET' })).status, 200);
+  await limited(await request('/products', { method: 'GET' }));
+  now = 1000;
+  assert.equal((await request('/products', { method: 'GET' })).status, 200);
+  await limited(await request('/products', { method: 'GET' }));
+  now = 60000;
+  for (let i = 0; i < 60; i++) assert.equal((await request('/products', { method: 'GET' })).status, 200);
+  await limited(await request('/products', { method: 'GET' }));
 });
 
 test('tokens refill gradually and storage errors fail closed before business work', async t => {

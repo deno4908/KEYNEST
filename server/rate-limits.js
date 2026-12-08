@@ -52,7 +52,8 @@ export function createApiLimits({ consume = createMemoryTokenBucket() } = {}) {
       } catch (error) { next(error); }
     };
   };
-  const general = limiter(240, minute, 'general');
+  // 60 requests of burst capacity; a full refill takes 30s (2 tokens/s).
+  const general = limiter(60, minute / 2, 'general');
   const webhooks = limiter(6000, minute, 'webhooks');
   const session = limiter(60, minute, 'session-control');
   const login = limiter(20, 15 * minute, 'auth-login');
