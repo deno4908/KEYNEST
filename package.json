@@ -35,13 +35,12 @@
     "kafkajs": "^2.2.4",
     "lucide-react": "^0.468.0",
     "qrcode": "^1.5.4",
-    "rate-limit-redis": "^6.0.1",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
-    "react-router-dom": "^7.9.1",
+    "react-router-dom": "^7.18.7",
     "redis": "^6.3.0",
     "sharp": "^0.35.5",
-    "ws": "^8.22.2",
+    "ws": "^8.23.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {

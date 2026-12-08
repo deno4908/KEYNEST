@@ -42,20 +42,15 @@ try {
   created = true;
   a = await createInfrastructure(cfg);
   b = await createInfrastructure(cfg);
-  const first = a.rateStore("shared"),
-    second = b.rateStore("shared");
-  await first.init({ windowMs: 60000 });
-  await second.init({ windowMs: 60000 });
+  const policy = { capacity: 10, windowMs: 3600000 };
   const counts = await Promise.all(
     Array.from({ length: 100 }, (_, i) =>
-      (i % 2 ? first : second).increment("same-client"),
+      (i % 2 ? a : b).consumeRateToken('shared:same-client', policy),
     ),
   );
-  assert.deepEqual(
-    counts.map((c) => c.totalHits).sort((x, y) => x - y),
-    Array.from({ length: 100 }, (_, i) => i + 1),
-  );
-  console.log("PASS Redis shares atomic counters across two API clients");
+  assert.equal(counts.filter(c => c.allowed).length, 10);
+  assert.ok(counts.filter(c => !c.allowed).every(c => c.retryMs > 0));
+  console.log("PASS Redis shares an atomic token bucket across two API clients");
   const seen = new Set();
   let complete;
   const done = new Promise((r) => {
@@ -84,7 +79,6 @@ try {
   await deadline(done, 30000);
   assert.equal(seen.size, 100);
   console.log("PASS Kafka receives and commits 100 messages on isolated topic");
-  await first.resetKey("same-client");
 } catch {
   console.error(
     "Infrastructure integration test failed. Ensure Kafka/Redis are running and test-topic ACLs permit create/delete.",

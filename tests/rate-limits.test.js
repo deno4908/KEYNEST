@@ -2,10 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import { createApiLimits } from '../server/rate-limits.js';
+import { createMemoryTokenBucket } from '../server/token-bucket.js';
 
 async function fixture(t) {
   const app = express();
-  const limits = createApiLimits();
+  const limits = createApiLimits({ consume: createMemoryTokenBucket({ clock: () => 0 }) });
   let parsed = 0;
   app.use('/api', limits.early);
   app.use(express.json({ limit: '100kb', inflate: false, verify: () => { parsed++; } }));
@@ -136,15 +137,13 @@ test('general exhaustion leaves session control and authenticated webhooks in in
   await limited(await request('/webhooks/pay2s', { method: 'GET' }));
 });
 
-test('fixed windows expire and storage errors fail closed before business work', async t => {
+test('tokens refill gradually and storage errors fail closed before business work', async t => {
   const app = express();
-  const { limiter } = createApiLimits();
-  app.get('/short', limiter(1, 1000, 'short-window'), (req, res) => res.sendStatus(200));
+  let now = 0;
+  const { limiter } = createApiLimits({ consume: createMemoryTokenBucket({ clock: () => now }) });
+  app.get('/short', limiter(2, 1000, 'short-window'), (req, res) => res.sendStatus(200));
   let business = 0;
-  const unavailable = createApiLimits({ rateStore: () => ({
-    init() {}, increment: async () => { throw new Error('storage unavailable'); },
-    decrement() {}, resetKey() {},
-  }) });
+  const unavailable = createApiLimits({ consume: async () => { throw new Error('storage unavailable'); } });
   app.use('/api', unavailable.early, (req, res) => { business++; res.sendStatus(200); });
   app.use((err, req, res, next) => res.sendStatus(503));
   const server = app.listen(0, '127.0.0.1');
@@ -152,9 +151,32 @@ test('fixed windows expire and storage errors fail closed before business work',
   t.after(() => new Promise(resolve => server.close(resolve)));
   const base = `http://127.0.0.1:${server.address().port}`;
   assert.equal((await fetch(base + '/short')).status, 200);
-  assert.equal((await fetch(base + '/short')).status, 429);
-  await new Promise(resolve => setTimeout(resolve, 1100));
   assert.equal((await fetch(base + '/short')).status, 200);
+  assert.equal((await fetch(base + '/short')).status, 429);
+  now = 499;
+  await limited(await fetch(base + '/short'));
+  now = 500;
+  assert.equal((await fetch(base + '/short')).status, 200);
+  assert.equal((await fetch(base + '/short')).status, 429);
   assert.equal((await fetch(base + '/api/orders')).status, 503);
   assert.equal(business, 0);
+});
+
+test('middleware hashes identities, uses the IPv6 subnet and namespaces policy changes', async t => {
+  const keys = [];
+  const { limiter } = createApiLimits({ consume: async (key, policy) => {
+    keys.push(key);
+    return { allowed: true, remaining: policy.capacity - 1, retryMs: 0, resetMs: 1 };
+  } });
+  const run = async (ip, capacity) => {
+    let error;
+    await limiter(capacity, 1000, 'identity')({ ip }, { append() {} }, e => { error = e; });
+    assert.equal(error, undefined);
+  };
+  await run('2001:db8:abcd:1234::1', 5);
+  await run('2001:db8:abcd:1234::2', 5);
+  await run('2001:db8:abcd:1234::2', 6);
+  assert.equal(keys[0], keys[1]);
+  assert.notEqual(keys[1], keys[2]);
+  assert.match(keys[0], /^identity:5:1000:[a-f0-9]{64}$/);
 });

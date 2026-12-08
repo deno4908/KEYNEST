@@ -159,7 +159,7 @@ app.use("/api", (req, res, next) => {
   res.setHeader("Cache-Control", "no-store");
   next();
 });
-const apiLimits = createApiLimits({ rateStore: scope => infrastructure.rateStore(scope) });
+const apiLimits = createApiLimits({ consume: infrastructure.consumeRateToken });
 const { limiter } = apiLimits;
 app.use('/api', apiLimits.early);
 // This API accepts uncompressed request bodies. Reject compressed input rather

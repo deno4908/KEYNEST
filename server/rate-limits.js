@@ -1,4 +1,6 @@
-import { rateLimit, ipKeyGenerator } from 'express-rate-limit';
+import { createHash } from 'node:crypto';
+import { ipKeyGenerator } from 'express-rate-limit';
+import { createMemoryTokenBucket } from './token-bucket.js';
 
 const minute = 60000;
 const write = method => ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method);
@@ -29,31 +31,26 @@ const policies = [
   ['seller-write', 30, minute, (m, p) => write(m) && p.startsWith('/seller/')],
 ];
 
-export function createApiLimits({ rateStore = () => undefined } = {}) {
+export function createApiLimits({ consume = createMemoryTokenBucket() } = {}) {
   let number = 0;
   const limiter = (limit, windowMs = minute, scope = `route-${number++}`) => {
-    const property = `rateLimit:${scope}`;
-    return rateLimit({
-      store: rateStore(scope),
-      passOnStoreError: false,
-      // Early middleware has no req.user. Only verified auth may supply it later.
-      keyGenerator: req => req.user?.id ? `user:${req.user.id}` : `ip:${ipKeyGenerator(req.ip || 'unknown')}`,
-      windowMs, limit,
-      identifier: scope,
-      requestPropertyName: property,
-      standardHeaders: 'draft-8',
-      legacyHeaders: false,
-      handler: (req, res) => {
-        const retryAfter = Math.max(1, Math.ceil(
-          ((req[property]?.resetTime?.getTime() || Date.now() + windowMs) - Date.now()) / 1000,
-        ));
+    return async (req, res, next) => {
+      try {
+        // Early middleware has no req.user. Only verified auth may supply it later.
+        const identity = req.user?.id ? `user:${req.user.id}` : `ip:${ipKeyGenerator(req.ip || 'unknown')}`;
+        const hash = createHash('sha256').update(identity).digest('hex');
+        const bucket = await consume(`${scope}:${limit}:${windowMs}:${hash}`, { capacity: limit, windowMs });
+        res.append('RateLimit', `"${scope}";r=${bucket.remaining};t=${Math.ceil(bucket.resetMs / 1000)}`);
+        res.append('RateLimit-Policy', `"${scope}";q=${limit};w=${Math.ceil(windowMs / 1000)}`);
+        if (bucket.allowed) return next();
+        const retryAfter = Math.max(1, Math.ceil(bucket.retryMs / 1000));
         res.setHeader('Retry-After', String(retryAfter));
         res.status(429).json({
           error: `Bạn thao tác quá nhanh. Vui lòng thử lại sau ${retryAfter < 60 ? `${retryAfter} giây` : `${Math.ceil(retryAfter / 60)} phút`}.`,
           code: 'RATE_LIMITED', retry_after: retryAfter,
         });
-      },
-    });
+      } catch (error) { next(error); }
+    };
   };
   const general = limiter(240, minute, 'general');
   const webhooks = limiter(6000, minute, 'webhooks');

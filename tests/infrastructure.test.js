@@ -252,6 +252,7 @@ test("Redis outage fails closed and rate-limit scopes are isolated", async () =>
   let ready = true;
   let missingScript = false,
     loads = 0;
+  const keys = [];
   const client = {
     isOpen: true,
     get isReady() {
@@ -262,16 +263,18 @@ test("Redis outage fails closed and rate-limit scopes are isolated", async () =>
     destroy() {
       this.isOpen = false;
     },
-    async sendCommand(args) {
-      if (args[0] === "SCRIPT") {
+    async sendCommand(args, options) {
+      assert.equal(options.timeout, 500);
+      keys.push(args[3]);
+      if (args[0] === "EVAL") {
         loads++;
-        return "script-sha";
+        return [1, 4, 0, 12000];
       }
       if (missingScript) {
         missingScript = false;
         throw new Error("NOSCRIPT No matching script");
       }
-      return [1, 60000];
+      return [1, 4, 0, 12000];
     },
   };
   const infra = await createInfrastructure(
@@ -283,19 +286,38 @@ test("Redis outage fails closed and rate-limit scopes are isolated", async () =>
     },
     { redisFactory: () => client },
   );
-  const a = infra.rateStore("login"),
-    b = infra.rateStore("checkout");
-  assert.notEqual(a.prefix, b.prefix);
-  await a.init({ windowMs: 60000 });
+  const policy = { capacity: 5, windowMs: 60000 };
   ready = false;
   assert.equal(infra.status().redis_ready, false);
-  await assert.rejects(a.increment("client"), (e) => e.status === 503);
+  await assert.rejects(infra.consumeRateToken('login:client', policy), (e) => e.status === 503);
   ready = true;
-  assert.equal((await a.increment("client")).totalHits, 1);
+  assert.equal((await infra.consumeRateToken('login:client', policy)).allowed, true);
+  assert.equal((await infra.consumeRateToken('checkout:client', policy)).allowed, true);
+  assert.notEqual(keys[0], keys[1]);
   const beforeReload = loads;
   missingScript = true;
-  assert.equal((await a.increment("client")).totalHits, 1);
+  assert.equal((await infra.consumeRateToken('login:client', policy)).allowed, true);
   assert.equal(loads, beforeReload + 1);
   await infra.close();
   assert.equal(client.isOpen, false);
+});
+
+test('Redis Unix socket takes precedence, queue is bounded and disabled means explicit local storage', async () => {
+  let options;
+  const cfg = infrastructureConfig({ REDIS_ENABLED: 'true', REDIS_SOCKET: '/run/keynest-redis/redis.sock' });
+  const infra = await createInfrastructure(cfg, { redisFactory: input => {
+    options = input;
+    return { on() {}, connect: async () => {}, isReady: true, isOpen: false };
+  } });
+  assert.equal(options.socket.path, cfg.redisSocket);
+  assert.equal(options.url, undefined);
+  assert.equal(options.disableOfflineQueue, true);
+  assert.equal(options.commandsQueueMaxLength, 128);
+  assert.equal(infra.status().rate_limit_store, 'redis');
+  assert.equal(infra.status().rate_limit_algorithm, 'token-bucket');
+  await infra.close();
+  const local = await createInfrastructure(infrastructureConfig({}));
+  assert.equal(local.consumeRateToken, undefined);
+  assert.equal(local.status().rate_limit_store, 'memory');
+  await local.close();
 });

@@ -1,0 +1,34 @@
+[Unit]
+Description=KEYNEST Redis token bucket store (1 CPU / 1 GB)
+After=network.target
+
+[Service]
+Type=simple
+User=redis
+Group=keynest
+ExecStart=/usr/bin/redis-server /etc/keynest-redis/redis.conf
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=10
+RuntimeDirectory=keynest-redis
+RuntimeDirectoryMode=0750
+StateDirectory=keynest-redis
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/keynest-redis
+MemoryHigh=64M
+MemoryMax=96M
+CPUWeight=20
+LimitNOFILE=512
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX
+UMask=0007
+
+[Install]
+WantedBy=multi-user.target

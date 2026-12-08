@@ -1,6 +1,6 @@
 import { Kafka, logLevel, Partitioners } from "kafkajs";
 import { createClient } from "redis";
-import { RedisStore } from "rate-limit-redis";
+import { createRedisTokenBucket, rateLimitUnavailable } from './token-bucket.js';
 import { z } from "zod";
 import { bankTransaction } from "./bank-payments.js";
 import { bankSourceEnabled } from './payment-routing.js';
@@ -29,6 +29,7 @@ export function infrastructureConfig(env = process.env) {
         }
       : undefined,
     redisUrl: env.REDIS_URL || "redis://localhost:6379",
+    redisSocket: env.REDIS_SOCKET || undefined,
     prefix: env.REDIS_PREFIX || "keynest:",
     concurrency: z.coerce
       .number()
@@ -146,9 +147,11 @@ export async function createInfrastructure(
   try {
     if (cfg.redis) {
       redis = redisFactory({
-        url: cfg.redisUrl,
+        ...(cfg.redisSocket ? {} : { url: cfg.redisUrl }),
         disableOfflineQueue: true,
+        commandsQueueMaxLength: 128,
         socket: {
+          ...(cfg.redisSocket ? { path: cfg.redisSocket } : {}),
           connectTimeout: 5000,
           reconnectStrategy: (retries) => Math.min(250 * (retries + 1), 3000),
         },
@@ -175,31 +178,27 @@ export async function createInfrastructure(
   }
   return {
     producer,
-    rateStore(scope) {
-      if (!redis) return undefined;
-      return new RedisStore({
-        prefix: `${cfg.prefix}rate:${scope}:`,
-        sendCommand: async (...args) => {
+    consumeRateToken: redis ? createRedisTokenBucket({
+        prefix: `${cfg.prefix}tb:v1:`,
+        sendCommand: async args => {
           try {
             if (!redis.isReady) throw new Error("offline");
-            return await deadline(redis.sendCommand(args), 3000);
+            return await redis.sendCommand(args, { timeout: 500 });
           } catch (error) {
             // Redis may lose its script cache after restart/failover. Preserve
-            // only this safe marker so RedisStore can reload and retry the Lua.
+            // only this safe marker so the bucket can reload and retry the Lua.
             if (error?.message?.startsWith("NOSCRIPT"))
               throw new Error("NOSCRIPT No matching script");
-            throw new AppError(
-              "Giới hạn truy cập tạm thời không khả dụng. Vui lòng thử lại.",
-              503,
-            );
+            throw rateLimitUnavailable();
           }
         },
-      });
-    },
+      }) : undefined,
     status: () => ({
       kafka_enabled: cfg.kafka,
       redis_enabled: cfg.redis,
       redis_ready: !cfg.redis || !!redis?.isReady,
+      rate_limit_algorithm: 'token-bucket',
+      rate_limit_store: cfg.redis ? 'redis' : 'memory',
       payment_processing: cfg.kafka ? "queued" : "direct",
     }),
     async close() {

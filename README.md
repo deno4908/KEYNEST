@@ -290,6 +290,27 @@ Mặc định tắt. [compose.infrastructure.yml](compose.infrastructure.yml) ph
 
 Sự kiện phân vùng theo thanh toán/tài khoản; consumer commit offset sau RPC thành công. Database chống trùng khi phát lại, không phải bảo đảm exactly-once toàn hệ thống. Redis dùng rate limit chung; đã bật mà lỗi có thể trả 503 thay vì bỏ giới hạn. Compose một broker/replica không phải production dự phòng.
 
+### Redis và Token Bucket trên VPS 1 CPU / 1 GB
+
+API dùng Token Bucket: dung lượng bằng hạn mức hiện tại, nạp lại đều theo thời gian. Ví dụ đăng nhập có tối đa 20 lượt dự trữ, thêm 1 lượt mỗi 45 giây; đăng ký có 5 lượt, thêm 1 lượt mỗi 180 giây. Không có đợt reset toàn bộ khi qua ranh giới phút. Ngân sách IP chạy trước parser/xác thực, tài khoản đã xác thực có thêm ngân sách riêng cho thao tác nhạy cảm. Session và webhook có nhóm riêng; lỗi request vẫn tiêu hao token. HTTP 429 giữ `RATE_LIMITED`, `retry_after`, `Retry-After` và các header `RateLimit`.
+
+Redis dùng Lua nguyên tử và đồng hồ Redis, chia sẻ ngân sách qua các tiến trình/lần restart Node. Khóa chỉ chứa hash danh tính, tự hết hạn khi đã nạp đầy; request bị từ chối không kéo dài TTL. Redis tắt thì dùng bộ nhớ tối đa 10.000 khóa/process; Redis đã bật mà lỗi, đầy bộ nhớ hoặc timeout thì trả 503, không tự chuyển sang RAM và làm mất giới hạn. Kết nối giới hạn 128 lệnh chờ, mỗi lệnh tối đa 500 ms.
+
+Sau khi deploy bản mã có `server/token-bucket.js`, **tự chạy trên VPS bằng tài khoản có sudo/root**:
+
+```bash
+sudo bash /opt/keynest/current/deploy/redis/install.sh
+sudo systemctl status keynest-redis keynest --no-pager
+sudo redis-cli -s /run/keynest-redis/redis.sock ping
+curl -fsS http://127.0.0.1:3001/api/health
+```
+
+Installer dành cho Ubuntu/Debian cài Redis từ kho hệ điều hành, tạo service tự khởi động `keynest-redis`, chỉ mở Unix socket `/run/keynest-redis/redis.sock` cho nhóm `keynest`. `maxmemory 32mb`, `noeviction`, `MemoryHigh=64M`, `MemoryMax=96M`, tối đa 128 client. Chỉ số `maxmemory` không phải tổng RSS của tiến trình; giới hạn systemd bao gồm phần overhead. Cấu hình này dành cho bộ đếm tạm thời, không lưu tài khoản/phiên/thanh toán; tắt RDB/AOF nên restart Redis sẽ reset ngân sách. Không cần mở cổng 6379.
+
+Installer sao lưu `.env`, chỉ cập nhật `REDIS_ENABLED=true` và `REDIS_SOCKET`, rồi restart API và kiểm tra health; lỗi kích hoạt thì khôi phục `.env` trước đó. Redis được cài mới sẽ tắt instance TCP mặc định để tránh chạy hai bản; instance Redis có từ trước được giữ nguyên. Không cần migration Supabase. Theo dõi RAM/lỗi bằng `sudo systemctl show keynest-redis -p MemoryCurrent -p MemoryMax` và `sudo journalctl -u keynest-redis -n 50 --no-pager`. Trạng thái store/thuật toán nằm trong API quản trị `/api/admin/bank-payments/status`.
+
+CI chạy thử trên Redis thật: nhiều client đồng thời, nạp lại token, TTL, mất script cache, reconnect và hết bộ nhớ. Để chạy riêng trên Linux với **Redis test dùng một lần**, đặt `REDIS_TEST_SOCKET=/duong/dan/redis-test.sock node --test tests/token-bucket-redis.test.js`. Bộ test có `SCRIPT FLUSH` và tạm đổi `maxmemory`, không trỏ vào Redis production.
+
 <a id="realtime"></a>
 ## Chat và cập nhật trực tiếp
 

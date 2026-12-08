@@ -33,6 +33,13 @@ jobs:
       - run: npm run check:repo
       - run: npm audit --omit=dev --audit-level=high
       - run: npm test
+      - name: Test token buckets against real Redis
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends redis-server redis-tools
+          redis-server deploy/redis/redis.conf --unixsocket /tmp/keynest-test-redis.sock --pidfile /tmp/keynest-test-redis.pid --dir /tmp --daemonize yes
+          REDIS_TEST_SOCKET=/tmp/keynest-test-redis.sock node --test tests/token-bucket-redis.test.js
+          redis-cli -s /tmp/keynest-test-redis.sock shutdown nosave
       - run: npm run test:db
       - run: npm run build
         env:
@@ -41,6 +48,7 @@ jobs:
       - name: Validate deployment script
         run: |
           bash -n deploy/release.sh
+          bash -n deploy/redis/install.sh
           bash deploy/test-release-paths.sh
       - name: Validate database backup scripts
         run: |
@@ -53,7 +61,7 @@ jobs:
       - name: Package runtime (no credentials or node_modules)
         run: |
           printf '%s\n' "$GITHUB_SHA" > dist/release.txt
-          tar -czf release.tar.gz dist server shared package.json package-lock.json deploy/release.sh deploy/keynest-payments.service scripts/kafka-topics.js scripts/kafka-status.js
+          tar -czf release.tar.gz dist server shared package.json package-lock.json deploy/release.sh deploy/keynest-payments.service deploy/redis scripts/kafka-topics.js scripts/kafka-status.js
           sha256sum release.tar.gz > release.sha256
       - uses: actions/upload-artifact@v4
         with:
