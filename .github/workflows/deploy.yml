@@ -64,6 +64,7 @@ jobs:
           shellcheck deploy/backup/*.sh
           bash deploy/backup/test-backup.sh
           python3 -m unittest discover -s tests -p test_backup_decrypt.py
+          python3 -m unittest discover -s tests -p test_backup_tls.py
       - name: Package runtime (no credentials or node_modules)
         run: |
           printf '%s\n' "$GITHUB_SHA" > dist/release.txt

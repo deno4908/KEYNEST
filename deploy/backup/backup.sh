@@ -37,7 +37,10 @@ done
 
 export PGHOST PGPORT PGDATABASE PGUSER
 export PGPASSFILE="$config_dir/pgpass"
-export PGSSLMODE=require PGCONNECT_TIMEOUT=20 PGAPPNAME=keynest-backup
+# Verify both the certificate chain and the actual database/pooler hostname.
+PGSSLROOTCERT=${PGSSLROOTCERT:-/etc/ssl/certs/ca-certificates.crt}
+[[ -f "$PGSSLROOTCERT" && -r "$PGSSLROOTCERT" ]] || die 'Missing readable database CA certificate bundle.'
+export PGSSLMODE=verify-full PGSSLROOTCERT PGCONNECT_TIMEOUT=20 PGAPPNAME=keynest-backup
 export PGOPTIONS='-c default_transaction_read_only=on'
 unset PGPASSWORD PGSERVICE PGSERVICEFILE PGHOSTADDR
 for private_file in "$PGPASSFILE" "$RCLONE_CONFIG"; do

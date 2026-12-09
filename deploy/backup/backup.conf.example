@@ -8,3 +8,6 @@ RCLONE_CONFIG=/var/lib/keynest-backup/rclone.conf
 LOCAL_RETENTION_DAYS=7
 MIN_FREE_MB=512
 # No automatic deletion is performed on Google Drive.
+
+# Install the CA downloaded from Supabase with configure-tls.sh before backing up.
+PGSSLROOTCERT=/etc/keynest-backup/supabase-ca.crt

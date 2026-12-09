@@ -503,6 +503,14 @@ Nếu dùng gói ZIP thay cho repo, chép `keynest-backup-vps.zip` lên `/root/`
 
 Trình cấu hình hỏi host, port, database, user và mật khẩu. Lấy từ Supabase → Connect → **Session pooler, port 5432**; user thường là `postgres.PROJECT_REF`. Có thể dùng direct connection nếu VPS hỗ trợ IPv6. Mật khẩu nhập ẩn và được escape theo `.pgpass`, không đưa vào dòng lệnh/lịch sử shell. Không dùng transaction pooler port 6543 cho bộ backup này. Installer giữ nguyên cấu hình có sẵn, tạo user hệ thống riêng và chưa bật timer.
 
+Trong Supabase Cloud → Database → Settings → SSL Configuration, chọn **Download certificate** để tải CA (thường tên `prod-ca-2021.crt`). Chép file này lên VPS, rồi chạy:
+
+```bash
+sudo /usr/local/lib/keynest-backup/configure-tls.sh /root/prod-ca-2021.crt
+```
+
+Script thử kết nối chỉ đọc bằng tài khoản backup, dùng `sslmode=verify-full` để kiểm tra cả CA và hostname. Chỉ khi thành công mới lưu CA riêng tại `/etc/keynest-backup/supabase-ca.crt` và cập nhật `PGSSLROOTCERT`; không sửa trust store toàn hệ thống. Nếu lỗi, giữ cấu hình cũ. Không thay bằng `sslmode=require` để bỏ kiểm tra chứng chỉ. [Hướng dẫn SSL của Supabase](https://supabase.com/docs/guides/platform/ssl-enforcement).
+
 Trong Connect chọn Direct/Connection string, đổi Method/Connection method sang Session pooler. Chỉ nhập hostname ở ô Host, không có `https://`, `:5432` hay `/postgres`. Với chuỗi `postgresql://postgres.PROJECT_REF:[YOUR-PASSWORD]@POOLER_HOST:5432/postgres`, host là `POOLER_HOST`, user là `postgres.PROJECT_REF`, database là `postgres`; mật khẩu là mật khẩu database, không nhập nguyên chữ `[YOUR-PASSWORD]`. Nếu quên, đặt lại ở Supabase → Database → Settings → Database password rồi chạy lại `configure-db.sh`.
 
 **2. Tạo khóa mã hóa.** Lần đầu chạy:

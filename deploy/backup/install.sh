@@ -31,7 +31,7 @@ fi
 install -d -o root -g root -m 755 /usr/local/lib/keynest-backup
 install -d -o root -g keynest-backup -m 750 /etc/keynest-backup
 install -d -o keynest-backup -g keynest-backup -m 700 /var/lib/keynest-backup
-for script in backup.sh configure-db.sh; do
+for script in backup.sh configure-db.sh configure-tls.sh; do
   install -o root -g root -m 755 "$script_dir/$script" "/usr/local/lib/keynest-backup/$script"
 done
 if [[ ! -e /etc/keynest-backup/backup.conf ]]; then
@@ -46,5 +46,5 @@ install -o root -g root -m 644 "$script_dir/keynest-backup.service" /etc/systemd
 install -o root -g root -m 644 "$script_dir/keynest-backup.timer" /etc/systemd/system/keynest-backup.timer
 systemctl daemon-reload
 echo 'Installed. The installer does not enable the timer or change existing credentials.'
-echo 'Next: configure-db.sh, create an age key, set AGE_RECIPIENT, configure gdrive, and run a manual backup.'
+echo 'Next: configure-db.sh, configure-tls.sh with the Supabase CA, create an age key, set AGE_RECIPIENT, configure gdrive, and run a manual backup.'
 echo 'After a successful test: systemctl enable --now keynest-backup.timer'

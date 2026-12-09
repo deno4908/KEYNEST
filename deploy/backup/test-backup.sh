@@ -17,6 +17,7 @@ RCLONE_DEST='gdrive:KEYNEST-Backups/database'
 STATE_DIR='$test_root/state'
 RCLONE_CONFIG='$test_root/config/rclone.conf'
 PG_BIN_DIR=''
+PGSSLROOTCERT='$test_root/config/root.crt'
 LOCAL_RETENTION_DAYS=7
 MIN_FREE_MB=1
 CONF
@@ -27,12 +28,14 @@ PGDATABASE=postgres
 PGUSER=postgres.mock
 CONF
 printf 'mock:5432:postgres:postgres.mock:not-a-real-password\n' > "$test_root/config/pgpass"
+printf 'offline test CA; no network connection\n' > "$test_root/config/root.crt"
 printf '[gdrive]\ntype = drive\n' > "$test_root/config/rclone.conf"
 chmod 600 "$test_root/config/pgpass" "$test_root/config/rclone.conf"
 cat > "$test_root/bin/mock-command" <<'MOCK'
 #!/usr/bin/env bash
 set -euo pipefail
 tool=$(basename -- "$0")
+[[ "$PGSSLMODE" == verify-full && -r "$PGSSLROOTCERT" ]] || exit 88
 case "$tool" in
   psql) printf '170006\n' ;;
   pg_dump)
