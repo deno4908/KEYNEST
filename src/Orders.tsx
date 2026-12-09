@@ -1,5 +1,6 @@
 import { OrderChatButton } from './OrderChat';
 import { PreorderNote } from './PreorderNote';
+import { FormCaptcha, useFormCaptcha } from './FormCaptcha';
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
@@ -331,16 +332,17 @@ function Warranty({
     [error, setError] = useState("");
   const requests = order.warranty_requests || [];
   const open = requests.some((t) => ["open", "in_progress"].includes(t.status));
+  const verification = useFormCaptcha(!!eligible.length && !open);
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!selected.length || open || busy) return;
+    if (!selected.length || open || busy || verification.blocked) return;
     setBusy(true);
     setError("");
     try {
       const ticket = await post<Ticket>(`/orders/${order.id}/warranty`, {
         key_ids: selected,
         message: message.trim(),
-      });
+      }, verification.headers);
       onCreated(ticket);
       setMessage("");
       notify("Đã gửi yêu cầu bảo hành.");
@@ -348,6 +350,7 @@ function Warranty({
       setError((e as Error).message);
     } finally {
       setBusy(false);
+      verification.reset();
     }
   }
   return (
@@ -429,12 +432,13 @@ function Warranty({
                   required
                 />
               </label>
+              <FormCaptcha verification={verification} />
               <div className="warranty-submit">
                 <small>Không gửi mật khẩu đăng nhập hoặc mã OTP.</small>
                 <button
                   className="button button-small"
                   disabled={
-                    busy || !selected.length || message.trim().length < 10
+                    busy || verification.blocked || !selected.length || message.trim().length < 10
                   }
                 >
                   {busy ? "Đang gửi…" : "Gửi yêu cầu bảo hành"}

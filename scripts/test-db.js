@@ -7,6 +7,7 @@ import { consentProof } from '../server/legal-consent.js';
 import { PGlite } from "@electric-sql/pglite";
 import { pgcrypto } from "@electric-sql/pglite/contrib/pgcrypto";
 import { databaseSql, databaseStep } from './database-sql.js';
+import { testSupportEmailDb } from './test-support-email-db.js';
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 const db = new PGlite({ extensions: { pgcrypto } });
@@ -2185,6 +2186,8 @@ try {
     await db.exec('rollback');
     pass('seller names stay unchanged until admin approval; pending requests deduplicate, rejection permits resubmission, direct/legacy writes fail, decisions and notifications are atomic and service-only');
   }
+  await testSupportEmailDb(db);
+  pass('support alerts target active admins; warranty alerts follow only selected item owners; delivery uses current Auth email, deduplication, fenced leases, retries and service-only access');
   console.log(
     `${checks} PostgreSQL checks passed. Real multi-connection contention and hosted Supabase Auth still require integration testing.`,
   );

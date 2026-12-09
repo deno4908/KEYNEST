@@ -57,7 +57,7 @@ flowchart LR
     API --> DB[PostgreSQL: RPC / RLS / transactions]
     API --> Storage[Supabase Storage]
     API --> Bank[Tingee / Pay2S / SePay]
-    API --> Mail[Brevo: biên nhận]
+    API --> Mail[Brevo: biên nhận, hỗ trợ và bảo hành]
     API -. tùy chọn .-> Redis[Redis: rate limit và cache công khai]
     API -. tùy chọn .-> Kafka[Kafka: sự kiện thanh toán]
     Kafka --> Worker[Payment worker]
@@ -206,6 +206,8 @@ SSE `/api/products?live=1` giới hạn 200 kết nối mỗi process, 8 kết n
 
 Request thay đổi dữ liệu từ browser cần Origin đúng và `X-App-Request: keynest`. Zod kiểm tra input; có rate limit, giới hạn body/header bảo mật/quyền sở hữu. Luồng mật khẩu dùng JWE `ECDH-ES` + `A256GCM`, nonce gắn endpoint, hạn 120 giây, dùng một lần trong DB; vẫn cần HTTPS. Thiếu schema nonce thì từ chối thay vì bỏ kiểm tra.
 
+Nhập kho và giao hàng thủ công gửi JSON `{ "entries": ["..."] }`. OWASP CRS 930120 kiểm tra cả tên trường JSON, trong đó `.secrets` là mẫu nhạy cảm; dùng `entries` tránh chặn nhầm tên trường và vẫn kiểm tra toàn bộ nội dung. Backend tiếp nhận `secrets` từ client cũ với cùng giới hạn Zod, nhưng WAF đang bật có thể chặn tên cũ trước khi request tới API.
+
 Mật khẩu 10–128 ký tự, gồm hoa/thường/số. Đổi/reset chặn mật khẩu hiện tại và mật khẩu đã thay thế trong 30 ngày. Không lưu mật khẩu rõ trong hồ sơ cửa hàng. Thay trực tiếp ngoài ứng dụng không đi qua toàn bộ chính sách API; cần hạn chế quyền quản trị Supabase.
 
 ### Chống thử mật khẩu và spam OTP
@@ -248,7 +250,11 @@ Link và vé đặt mật khẩu hạn 10 phút, một lần; mở trang tiêu t
 <a id="captcha"></a>
 ### reCAPTCHA
 
-Tạo key **v2 Checkbox**, thêm hostname đúng, đặt `RECAPTCHA_ENABLED=true` và cặp site/secret trên backend. Frontend lấy site key qua `/api/config`; secret không công khai. Backend kiểm tra token/hostname cho login email, đăng ký và quên mật khẩu; OAuth không cần CAPTCHA này. Đổi key restart API; lỗi xác minh không tự cho qua. Key v3/Invisible/Enterprise không tương thích adapter hiện tại.
+Tạo key **v2 Checkbox**, thêm hostname đúng, đặt `RECAPTCHA_ENABLED=true` và cặp site/secret trên backend. Frontend lấy site key qua `/api/config`; secret không công khai. Backend kiểm tra token/hostname cho login email, đăng ký, quên mật khẩu, gửi yêu cầu hỗ trợ và gửi bảo hành; OAuth không cần CAPTCHA này. Đổi key restart API; lỗi xác minh không tự cho qua. Key v3/Invisible/Enterprise không tương thích adapter hiện tại.
+
+Yêu cầu hỗ trợ mới gửi email tới các tài khoản admin đang hoạt động. Bảo hành gửi tới seller sở hữu sản phẩm được chọn trong đơn hàng; sản phẩm do KEYNEST/admin bán gửi tới admin. Đơn nhiều seller chỉ báo người bán liên quan. Chạy migration [060_support_email_alerts.sql](supabase/migrations/060_support_email_alerts.sql) trên database hiện tại trước khi bật gửi mail. Hàng đợi chỉ nhận yêu cầu mới, kiểm tra lại quyền và email Auth hiện tại khi gửi, chống trùng theo yêu cầu/người nhận và thử lại tối đa 8 lần khi lỗi. Email không tự đính kèm key hàng hay dữ liệu giao sản phẩm; nội dung khách viết được escape HTML. Demo không gửi email thật.
+
+Email hỗ trợ dùng chung `BREVO_API_KEY` và `ORDER_RECEIPTS_FROM`. Nếu không đặt `SUPPORT_EMAILS_ENABLED`, tính năng theo `ORDER_RECEIPTS_ENABLED`; có thể đặt `SUPPORT_EMAILS_ENABLED=true` để bật riêng hoặc `false` để tắt. Brevo áp dụng hạn mức gửi của tài khoản. Theo dõi hàng đợi `ticket_emails` và log `Support email delivery deferred` khi nhà cung cấp từ chối; việc tạo yêu cầu không chờ gửi email xong.
 
 Chính sách có phiên bản ở [shared/legal-content.js](shared/legal-content.js), lưu bản cũ tại [shared/legal-archive/](shared/legal-archive/). Chấp thuận đăng ký/đặt hàng lưu để đối chiếu. Chủ website cần cập nhật thông tin vận hành/liên hệ/quy trình xử lý dữ liệu theo thực tế.
 

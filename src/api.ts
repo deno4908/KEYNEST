@@ -15,6 +15,7 @@ async function readBody(res: Response, path: string) {
   const limit = reportRateLimit(res, body, path);
   if (limit) throw new ApiError(limit.message, res.status, limit.code, limit.retryAfter);
   if (body === malformed) {
+    if (res.status === 403) throw new ApiError('Máy chủ đã chặn yêu cầu (HTTP 403). Vui lòng liên hệ hỗ trợ để kiểm tra.', 403, 'PROXY_FORBIDDEN');
     throw new ApiError('Máy chủ chưa phản hồi đúng. Vui lòng thử lại sau.', res.ok ? 502 : res.status);
   }
   return body;

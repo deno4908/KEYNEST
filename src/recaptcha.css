@@ -4,3 +4,4 @@
 .auth-captcha p { margin: 8px 0; color: #a8aab4; font-size: 12px; line-height: 1.6; }
 .auth-captcha [role="alert"] p { color: #efa58d; }
 .auth-captcha button { padding: 6px 0; background: transparent; border: 0; color: #f3a078; font-size: 12px; text-decoration: underline; cursor: pointer; }
+.form-captcha { min-width: 0; margin: 8px 0 16px; }

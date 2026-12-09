@@ -134,7 +134,7 @@ test("seller HTTP ownership, onboarding, payment settlement, withdrawals and ref
   const foreign = store.db.products.find((p) => !p.seller_id);
   const inventoryCount = store.db.inventory.length;
   assert.equal((await req(`/seller/inventory/${foreign.variants[0].id}`, {
-    secrets: ['Unauthorized stock insertion'],
+    entries: ['Unauthorized stock insertion'],
   }, login.cookie)).status, 403);
   assert.equal(store.db.inventory.length, inventoryCount);
   assert.equal(
@@ -204,7 +204,7 @@ test("seller HTTP ownership, onboarding, payment settlement, withdrawals and ref
     (
       await req(
         `/seller/items/${rawOrder.items[0].id}/fulfill`,
-        { secrets: ["Delivered"] },
+        { entries: ["Delivered"] },
         login.cookie,
       )
     ).status,

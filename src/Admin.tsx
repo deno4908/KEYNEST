@@ -168,7 +168,7 @@ export function Admin() {
         });
       else
         await post(`/admin/inventory/${action!.id}`, {
-          secrets: String(f.get("content"))
+          entries: String(f.get("content"))
             .split("\n")
             .map((s) => s.trim())
             .filter(Boolean),

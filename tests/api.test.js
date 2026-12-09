@@ -697,8 +697,9 @@ test("store API: permissions, atomic orders, ownership, money and fulfillment", 
     const variant = store.db.products.flatMap(p => p.variants).find(v => v.delivery === 'key');
     const stock = variant.stock;
     const path = `/admin/inventory/${variant.id}`;
-    assert.equal((await request(path, { method: 'POST', cookie: customer, body: { secrets: ['REUSABLE', 'REUSABLE'] } })).status, 403);
-    assert.equal((await request(path, { method: 'POST', cookie: admin, body: { secrets: ['REUSABLE', 'REUSABLE'] } })).status, 200);
+    assert.equal((await request(path, { method: 'POST', cookie: customer, body: { entries: ['REUSABLE', 'REUSABLE'] } })).status, 403);
+    assert.equal((await request(path, { method: 'POST', cookie: admin, body: { entries: ['REUSABLE', 'REUSABLE'] } })).status, 200);
+    assert.equal((await request(path, { method: 'POST', cookie: admin, body: { entries: ['X'], secrets: ['Y'] } })).status, 400);
     assert.equal((await request(path, { method: 'POST', cookie: admin, body: { secrets: ['REUSABLE'] } })).status, 200);
     assert.equal(variant.stock, stock + 3);
   });

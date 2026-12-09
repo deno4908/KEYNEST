@@ -227,6 +227,19 @@ test('malformed successful proxy responses still produce a readable error', asyn
   await assert.rejects(api('/config'), error => error.status === 502 && /Máy chủ chưa phản hồi đúng/.test(error.message));
 });
 
+test('HTML proxy denials retain HTTP 403 and are never retried as writes', async t => {
+  let writes = 0;
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url === '/api/auth/refresh') return response({}, 401);
+    writes++;
+    return new Response('<h1>403 Forbidden</h1>', { status: 403 });
+  });
+  const { post } = await client();
+  await assert.rejects(post('/admin/inventory/test-variant', { entries: ['synthetic-test-only'] }), error =>
+    error.status === 403 && error.code === 'PROXY_FORBIDDEN' && error.message.includes('HTTP 403'));
+  assert.equal(writes, 1);
+});
+
 test('rate-limited refresh is reported before sending the private request', async t => {
   let calls = 0;
   t.mock.method(globalThis, 'fetch', async url => {

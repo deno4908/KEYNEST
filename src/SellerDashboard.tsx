@@ -239,7 +239,7 @@ export function Seller({ onboarding = false }: { onboarding?: boolean }) {
     e.preventDefault();
     if (
       await run(
-        () => post(action!.endpoint, { secrets: lines }),
+        () => post(action!.endpoint, { entries: lines }),
         "Đã cập nhật.",
       )
     )

@@ -84,6 +84,8 @@ import { rememberProduct } from "./discovery";
 import { AuthModal, OAuthErrorPage } from "./Auth";
 import { OAuthWelcome, queueEmailWelcome } from './OAuthWelcome';
 import { RateLimitNotice } from './RateLimitNotice';
+import { Toast } from './Toast';
+import { FormCaptcha, useFormCaptcha } from './FormCaptcha';
 import { checkRegion, isRegionRestricted } from './region';
 import { RegionRestricted } from './RegionRestricted';
 import { Avatar } from "./Avatar";
@@ -322,7 +324,7 @@ export function App() {
     [catalogReady, setCatalogReady] = useState(false),
     [mode, setMode] = useState(""),
     [authOpen, setAuthOpen] = useState(false),
-    [toast, setToast] = useState<{ message: string; error: boolean } | null>(
+    [toast, setToast] = useState<{ id: number; message: string; error: boolean } | null>(
       null,
     ),
     [mobile, setMobile] = useState(false),
@@ -330,7 +332,7 @@ export function App() {
   const location = useLocation();
   const navigate = useNavigate();
   const notify = (message: string, error = false) =>
-    setToast({ message, error });
+    setToast(current => ({ id: (current?.id || 0) + 1, message, error }));
   const { cart, setCart, cartReady, cartError, retryCart, flushCart } = useAccountCart(user?.id, ready, notify);
   useLiveProducts(catalogReady, setProducts);
   const [adding, setAdding] = useState(false);
@@ -386,12 +388,6 @@ export function App() {
       .catch((e) => setLoadError(e.message))
       .finally(() => setCatalogReady(true));
   }, []);
-  useEffect(() => {
-    if (toast) {
-      const id = setTimeout(() => setToast(null), 4500);
-      return () => clearTimeout(id);
-    }
-  }, [toast]);
   useEffect(() => {
     window.scrollTo(0, 0);
     setMobile(false);
@@ -715,27 +711,18 @@ export function App() {
           </div>
         </footer>
         {authOpen && <AuthModal close={() => setAuthOpen(false)} />}{" "}
-        {toast && (
-          <div
-            className={`toast ${toast.error ? "toast-error" : ""}`}
-            role="status"
-          >
-            {toast.error ? <X size={18} /> : <CheckCircle2 size={18} />}
-            <span>{toast.message}</span>
-            <button
-              className="icon-button"
-              aria-label="Đóng thông báo"
-              onClick={() => setToast(null)}
-            >
-              <X size={16} />
-            </button>
-          </div>
-        )}
       </div>
       </NotificationProvider>
       {/* Keep the email welcome event across the guest-to-account remount. */}
       <OAuthWelcome />
-      <RateLimitNotice />
+      <div className="toast-viewport">
+        {toast && <Toast key={toast.id} className={toast.error ? 'toast-error' : ''}
+          onClose={() => setToast(current => current?.id === toast.id ? null : current)}>
+          {toast.error ? <X size={18} /> : <CheckCircle2 size={18} />}
+          <span className="toast-message">{toast.message}</span>
+        </Toast>}
+        <RateLimitNotice />
+      </div>
     </StoreContext.Provider>
   );
 }
@@ -1964,6 +1951,7 @@ function WalletPage() {
 }
 function SupportPage() {
   const { user, login, notify } = useStore();
+  const verification = useFormCaptcha(!!user);
   const [tickets, setTickets] = useState<Ticket[]>([]),
     [busy, setBusy] = useState(false);
   const load = () =>
@@ -1980,6 +1968,7 @@ function SupportPage() {
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!user) return login();
+    if (busy || verification.blocked) return;
     const form = e.currentTarget,
       f = new FormData(form);
     setBusy(true);
@@ -1987,7 +1976,7 @@ function SupportPage() {
       await post("/tickets", {
         subject: f.get("subject"),
         message: f.get("message"),
-      });
+      }, verification.headers);
       form.reset();
       await load();
       notify("Yêu cầu đã được gửi.");
@@ -1995,6 +1984,7 @@ function SupportPage() {
       notify((e as Error).message, true);
     } finally {
       setBusy(false);
+      verification.reset();
     }
   }
   return (
@@ -2082,7 +2072,8 @@ function SupportPage() {
               placeholder="Mô tả vấn đề bạn gặp phải…"
             />
           </label>
-          <button className="button" disabled={busy}>
+          <FormCaptcha verification={verification} />
+          <button className="button" disabled={busy || verification.blocked}>
             {busy
               ? "Đang gửi…"
               : user

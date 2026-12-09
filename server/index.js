@@ -7,6 +7,7 @@ import helmet from "helmet";
 import cookieParser from "cookie-parser";
 import { createApiLimits } from './rate-limits.js';
 import { z, ZodError } from "zod";
+import { inventoryInput } from './inventory-input.js';
 import { existsSync, readFileSync } from "node:fs";
 import { socialMetadata, metadataHead, injectMetadata } from './social-preview.js';
 import { injectPublicInformation } from './public-information.js';
@@ -17,6 +18,7 @@ import { mfaRouter, needsMfa } from "./mfa.js";
 import { createAdminOtp } from "./admin-otp.js";
 import { createActionVerification } from './action-verification.js';
 import { createReceiptWorker } from './order-receipts.js';
+import { createSupportEmailWorker } from './support-emails.js';
 import { createPaymentRouting } from './payment-routing.js';
 import { sellersRouter, createSellers } from './sellers.js';
 import { requireSeller } from './seller-accounting.js';
@@ -398,14 +400,7 @@ const orderSchema = z
     customer_note: z.string().max(1000).default(""),
   })
   .strict();
-const secretsSchema = z
-  .object({
-    secrets: z
-      .array(z.string().trim().min(1).max(2000))
-      .min(1)
-      .max(100),
-  })
-  .strict();
+const secretsSchema = inventoryInput;
 const productSchema = z
   .object({
     id: uuid.optional(),
@@ -810,6 +805,7 @@ app.post(
   "/api/orders/:id/warranty",
   auth,
   limiter(8, 15 * 60000),
+  verifyCaptcha,
   async (req, res) => {
     const payload = z
       .object({
@@ -937,7 +933,7 @@ app.post(
     res.status(201).json({ ok: true });
   },
 );
-app.post("/api/tickets", auth, limiter(5), async (req, res) =>
+app.post("/api/tickets", auth, limiter(5), verifyCaptcha, async (req, res) =>
   res.status(201).json(
     await store.createTicket(
       req.user.id,
@@ -1354,6 +1350,10 @@ if (process.env.NODE_ENV !== "test") {
   const receiptTimer = setInterval(() => void receiptWorker.tick(), 15000);
   receiptTimer.unref();
   void receiptWorker.tick();
+  const supportEmailWorker = createSupportEmailWorker({ store, config });
+  const supportEmailTimer = setInterval(() => void supportEmailWorker.tick(), 15000);
+  supportEmailTimer.unref();
+  void supportEmailWorker.tick();
   const tingeeTimer=setInterval(()=>void paymentRouting.tick(),5000);
   tingeeTimer.unref();
   void paymentRouting.tick();
@@ -1363,6 +1363,7 @@ if (process.env.NODE_ENV !== "test") {
     shuttingDown = true;
     clearInterval(timer);
     clearInterval(receiptTimer);
+    clearInterval(supportEmailTimer);
     clearInterval(tingeeTimer);
     catalogLive.close();
     chatLive.close();

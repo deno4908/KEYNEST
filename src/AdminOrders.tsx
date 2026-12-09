@@ -143,7 +143,7 @@ export function AdminOrderDialog({
     setError("");
     try {
       await post(`/admin/orders/${order.id}/fulfill`, {
-        secrets: String(f.get("secrets"))
+        entries: String(f.get("secrets"))
           .split("\n")
           .map((s) => s.trim())
           .filter(Boolean),

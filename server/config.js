@@ -8,6 +8,12 @@ export const config = {
     apiKey: process.env.BREVO_API_KEY || '',
     sender: process.env.ORDER_RECEIPTS_FROM || '',
   },
+  supportEmails: {
+    enabled: process.env.SUPPORT_EMAILS_ENABLED === 'true' ||
+      (process.env.SUPPORT_EMAILS_ENABLED !== 'false' && process.env.ORDER_RECEIPTS_ENABLED === 'true'),
+    apiKey: process.env.BREVO_API_KEY || '',
+    sender: process.env.ORDER_RECEIPTS_FROM || '',
+  },
   captcha: captchaConfig(),
   signupEmailApi: process.env.SIGNUP_EMAIL_API_ENABLED !== 'false',
   mode: process.env.APP_MODE || "demo",
@@ -51,6 +57,10 @@ if (!['https://open-api.tingee.vn','https://uat-open-api.tingee.vn'].includes(co
   throw new Error('Cấu hình endpoint / merchant Tingee không hợp lệ.');
 if (config.receipts.enabled && (!config.receipts.apiKey || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(config.receipts.sender)))
   throw new Error('Email biên nhận cần BREVO_API_KEY và ORDER_RECEIPTS_FROM hợp lệ.');
+if (process.env.SUPPORT_EMAILS_ENABLED && !['true', 'false'].includes(process.env.SUPPORT_EMAILS_ENABLED))
+  throw new Error('SUPPORT_EMAILS_ENABLED phải là true hoặc false.');
+if (config.supportEmails.enabled && (!config.supportEmails.apiKey || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(config.supportEmails.sender)))
+  throw new Error('Email hỗ trợ cần BREVO_API_KEY và ORDER_RECEIPTS_FROM hợp lệ.');
 if (!["demo", "supabase"].includes(config.mode))
   throw new Error("APP_MODE phải là demo hoặc supabase.");
 if (config.production && config.mode === "demo")

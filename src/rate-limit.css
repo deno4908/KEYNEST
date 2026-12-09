@@ -1,13 +1,4 @@
-.rate-limit-notice { position: fixed; z-index: 120; top: max(16px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); display: flex; align-items: flex-start; gap: 12px; width: min(440px, calc(100% - 32px)); padding: 16px 12px 16px 16px; border: 1px solid #746046; border-radius: 14px; background: #23211f; color: #eee9e2; box-shadow: 0 12px 48px #0006; animation: rate-limit-enter .2s ease both; }
-.rate-limit-icon { display: grid; place-items: center; flex: 0 0 36px; height: 36px; border: 1px solid #d3ad6f30; border-radius: 10px; background: #d3ad6f0d; color: #edc38b; }
-.rate-limit-copy { min-width: 0; flex: 1; padding-top: 1px; }
-.rate-limit-copy strong { display: block; font-size: 13px; font-weight: 600; line-height: 1.6; }
-.rate-limit-copy p { margin: 4px 0 0; color: #beb6ab; font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
-.rate-limit-countdown { display: flex; align-items: center; gap: 6px; margin-top: 9px; color: #e8c18f; font-size: 11px; line-height: 1.6; font-variant-numeric: tabular-nums; }
-.rate-limit-countdown svg { flex-shrink: 0; }
-.rate-limit-close { display: grid; place-items: center; flex: 0 0 32px; height: 32px; margin: -4px -3px 0 0; padding: 0; border: 0; border-radius: 7px; color: #aaa298; background: transparent; cursor: pointer; }
-.rate-limit-close:hover { background: #ffffff0a; color: #fff; }
-.rate-limit-close:focus-visible { outline: 2px solid #e8c18f; outline-offset: 2px; }
-@keyframes rate-limit-enter { from { opacity: 0; translate: 0 -6px; } to { opacity: 1; translate: 0 0; } }
-@media (max-width: 480px) { .rate-limit-notice { gap: 10px; padding: 14px 10px 14px 14px; } .rate-limit-close { flex-basis: 36px; height: 36px; } }
-@media (prefers-reduced-motion: reduce) { .rate-limit-notice { animation: none; } }
+.toast.rate-limit-notice { width: min(360px, 100%); }
+.rate-limit-copy { min-width: 0; flex: 1; }
+.rate-limit-copy p { margin: 0; font-size: 12px; line-height: 1.65; overflow-wrap: anywhere; }
+.rate-limit-countdown { margin-top: 4px; color: #d0a18f; font-size: 11px; line-height: 1.6; font-variant-numeric: tabular-nums; }

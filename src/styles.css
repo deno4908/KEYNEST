@@ -2192,11 +2192,20 @@ td small {
   align-items: center;
   gap: 5px;
 }
-.toast {
+.toast-viewport {
   position: fixed;
-  bottom: 25px;
-  right: 25px;
-  z-index: 100;
+  bottom: max(25px, env(safe-area-inset-bottom));
+  right: max(25px, env(safe-area-inset-right));
+  z-index: 120;
+  width: min(480px, calc(100vw - 40px));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+  pointer-events: none;
+}
+.toast {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -2206,9 +2215,13 @@ td small {
   font-size: 12px;
   padding: 13px 14px;
   border-radius: 9px;
-  max-width: min(480px, calc(100vw - 40px));
+  max-width: 100%;
   box-shadow: 0 7px 30px #14201015;
+  pointer-events: auto;
+  animation: toast-slide-in .3s cubic-bezier(.22, 1, .36, 1) both;
 }
+.toast.is-leaving { animation: toast-slide-out .2s ease-in both; pointer-events: none; }
+.toast-message { min-width: 0; overflow-wrap: anywhere; }
 .toast > svg {
   flex-shrink: 0;
 }
@@ -2220,6 +2233,11 @@ td small {
   padding: 0;
   margin-left: 10px;
 }
+.toast .toast-close { flex: 0 0 28px; width: 28px; height: 28px; margin-left: 2px; }
+@keyframes toast-slide-in { from { opacity: 0; transform: translateX(calc(100% + 30px)); } to { opacity: 1; transform: translateX(0); } }
+@keyframes toast-slide-out { from { opacity: 1; transform: translateX(0); } to { opacity: 0; transform: translateX(calc(100% + 30px)); } }
+@keyframes toast-slide-up { from { opacity: 0; transform: translateY(calc(100% + 24px)); } to { opacity: 1; transform: translateY(0); } }
+@keyframes toast-slide-down { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(calc(100% + 24px)); } }
 .admin-layout {
   display: grid;
   grid-template-columns: 210px minmax(0, 1fr);
@@ -3562,13 +3580,18 @@ td small {
   .admin-note p {
     font-size: 10px;
   }
+  .toast-viewport {
+    bottom: max(16px, env(safe-area-inset-bottom));
+    right: max(16px, env(safe-area-inset-right));
+    width: calc(100vw - 32px);
+  }
   .toast {
-    bottom: 16px;
-    right: 16px;
     font-size: 11px;
     padding: 12px;
-    max-width: calc(100vw - 32px);
+    animation-name: toast-slide-up;
   }
+  .toast.is-leaving { animation-name: toast-slide-down; }
+  .toast .toast-close { flex-basis: 32px; width: 32px; height: 32px; }
 }
 @media (prefers-reduced-motion: reduce) {
   * {
