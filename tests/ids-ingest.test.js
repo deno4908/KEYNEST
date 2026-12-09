@@ -4,9 +4,17 @@ import { request } from 'node:http';
 import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { startIdsIngest } from '../server/ids-ingest.js';
+import { startIdsIngest, externalIdsEventInput } from '../server/ids-ingest.js';
 
-test('IDS Unix receiver accepts sanitized WAF batches only and keeps storage errors private', { skip: process.platform === 'win32' }, async () => {
+test('local IDS schema accepts WAF and Nginx rejections but cannot manufacture application or WAF scores', () => {
+  const event = { id: 'b'.repeat(64), ip: '192.0.2.9', source: 'nginx', kind: 'rate_limit', route: '/nginx/api',
+    count: 20, rule_ids: [], observed_at: new Date().toISOString() };
+  assert.equal(externalIdsEventInput.safeParse(event).success, true);
+  for (const patch of [{ source: 'app' }, { kind: 'waf_match' }, { route: '/api/admin' }, { rule_ids: [930120] }, { cookie: 'private' }])
+    assert.equal(externalIdsEventInput.safeParse({ ...event, ...patch }).success, false);
+});
+
+test('IDS Unix receiver accepts sanitized WAF/Nginx batches only and keeps storage errors private', { skip: process.platform === 'win32' }, async () => {
   const directory = await mkdtemp(join(tmpdir(), 'keynest-ids-test-'));
   const path = join(directory, 'ingest.sock');
   let saved = 0, offline = false;
@@ -26,9 +34,11 @@ test('IDS Unix receiver accepts sanitized WAF batches only and keeps storage err
     const event = { id: 'a'.repeat(64), ip: '192.0.2.9', source: 'waf', kind: 'waf_match', route: '/waf',
       count: 1, rule_ids: [930120], observed_at: new Date().toISOString() };
     assert.equal((await post([event])).status, 200); assert.equal(saved, 1);
+    assert.equal((await post([{ ...event, source: 'nginx', kind: 'rate_limit', route: '/nginx/api', rule_ids: [] }])).status, 200);
+    assert.equal(saved, 2);
     for (const patch of [{ source: 'app' }, { ip: 'not-an-ip' }, { token: 'private' }, { kind: 'auth_failure' }])
       assert.equal((await post([{ ...event, ...patch }])).status, 400);
-    assert.equal(saved, 1);
+    assert.equal(saved, 2);
     offline = true;
     const failure = await post([event]); assert.equal(failure.status, 503); assert.doesNotMatch(failure.body, /credentials/);
   } finally { await receiver.close(); await rm(directory, { recursive: true, force: true }); }

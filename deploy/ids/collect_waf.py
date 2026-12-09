@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Send only IP/time/rule IDs from Native ModSecurity AHZ logs over a Unix socket."""
+"""Send only sanitized WAF and Nginx rejection metadata over a Unix socket."""
 import argparse
 import datetime as dt
 import hashlib
@@ -16,6 +16,12 @@ import tempfile
 BOUNDARY = re.compile(rb'^(-{2,3}[A-Za-z0-9_-]+-)([A-Z])--\r?$', re.M)
 RULE = re.compile(r'(?<!\\)\[id "([0-9]{1,7})"\]')
 MAX_READ = 4 * 1024 * 1024
+NGINX_LIMIT = re.compile(
+    r'^(?P<time>\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}) \[(?:warn|error)\] '
+    r'\d+#\d+: \*\d+ (?:limiting requests, excess: \d+\.\d+ by zone '
+    r'"(?P<request_zone>keynest_api|keynest_webhooks)"|'
+    r'limiting connections by zone "(?P<connection_zone>keynest_connections)"), '
+    r'client: (?P<ip>[^,\s]+), server: keynest\.store(?:,|$)')
 
 
 def parse_record(record, now=None):
@@ -91,7 +97,7 @@ def save_cursor(path, value):
             os.unlink(temporary)
 
 
-def collect(log, cursor_file, send, now=None):
+def read_log(log, cursor_file):
     cursor = json.loads(cursor_file.read_text()) if cursor_file.exists() else {}
     current = log.stat()
     target = log
@@ -108,13 +114,18 @@ def collect(log, cursor_file, send, now=None):
     with os.fdopen(fd, 'rb') as stream:
         metadata = os.fstat(stream.fileno())
         if not stat.S_ISREG(metadata.st_mode):
-            raise RuntimeError('WAF log must be a regular file.')
+            raise RuntimeError('IDS input must be a regular file.')
         same = (metadata.st_dev, metadata.st_ino) == (cursor.get('device'), cursor.get('inode'))
         offset = cursor.get('offset', 0) if same else 0
         if offset > metadata.st_size:
             offset = 0  # copytruncate rotation
         stream.seek(offset)
         content = stream.read(MAX_READ)
+    return content, metadata, offset
+
+
+def collect(log, cursor_file, send, now=None):
+    content, metadata, offset = read_log(log, cursor_file)
     events, checkpoint, start, sent = [], offset, None, 0
     for marker in BOUNDARY.finditer(content):
         if marker[2] == b'A':
@@ -141,14 +152,74 @@ def collect(log, cursor_file, send, now=None):
     return sent
 
 
+def parse_nginx_line(line, identity, now=None, timezone=None):
+    """Match only Nginx's own rejection prefix, never request/header contents.
+
+    Nginx logs rate_limit before proxying to Node, so these events have not been
+    observed by the application. Dry-run, delay and WAF messages are excluded.
+    The file identity + byte offset distinguish identical lines on keep-alive.
+    """
+    match = NGINX_LIMIT.match(line.decode('utf-8', 'replace'))
+    if not match:
+        return None
+    now = now or dt.datetime.now(dt.timezone.utc)
+    try:
+        address = ipaddress.ip_address(match['ip'])
+        if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+            address = address.ipv4_mapped
+        if '%' in str(address):
+            return None
+        observed = dt.datetime.strptime(match['time'], '%Y/%m/%d %H:%M:%S')
+        # Error logs use the server's local timezone, unlike the AHZ timestamp.
+        observed = observed.replace(tzinfo=timezone) if timezone else observed.astimezone()
+    except ValueError:
+        return None
+    if not now - dt.timedelta(days=1) <= observed <= now + dt.timedelta(minutes=5):
+        return None
+    route = '/nginx/connections' if match['connection_zone'] else (
+        '/nginx/webhooks' if match['request_zone'] == 'keynest_webhooks' else '/nginx/api')
+    event_id = hashlib.sha256(('nginx:' + identity + ':').encode() + line).hexdigest()
+    return {'id': event_id, 'ip': str(address), 'source': 'nginx', 'kind': 'rate_limit',
+            'route': route, 'count': 1, 'rule_ids': [], 'observed_at': observed.isoformat()}
+
+
+def collect_nginx(log, cursor_file, send, now=None, timezone=None):
+    content, metadata, offset = read_log(log, cursor_file)
+    events, checkpoint, position, sent = [], offset, offset, 0
+    for line in content.splitlines(keepends=True):
+        if not line.endswith(b'\n'):
+            break  # Re-read an incomplete line; never save the raw tail.
+        identity = f'{metadata.st_dev}:{metadata.st_ino}:{position}'
+        event = parse_nginx_line(line, identity, now, timezone)
+        position += len(line)
+        checkpoint = position
+        if event:
+            events.append(event)
+        if len(events) == 100:
+            send(events)
+            sent += len(events)
+            save_cursor(cursor_file, {'inode': metadata.st_ino, 'device': metadata.st_dev, 'offset': checkpoint})
+            events = []
+    send(events)
+    sent += len(events)
+    if checkpoint == offset and len(content) == MAX_READ:
+        checkpoint = offset + len(content)
+    save_cursor(cursor_file, {'inode': metadata.st_ino, 'device': metadata.st_dev, 'offset': checkpoint})
+    return sent
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--log', default='/var/log/keynest-waf/audit.log')
     parser.add_argument('--socket', default='/run/keynest-ids/ingest.sock')
     parser.add_argument('--cursor', default='/var/lib/keynest-ids/cursor.json')
+    parser.add_argument('--nginx-log', default='/var/log/keynest-waf/nginx-error.log')
+    parser.add_argument('--nginx-cursor', default='/var/lib/keynest-ids/nginx-cursor.json')
     args = parser.parse_args()
     count = collect(Path(args.log), Path(args.cursor), lambda events: send_events(args.socket, events))
     print('KEYNEST_IDS_COLLECTED=' + str(count))
+    count = collect_nginx(Path(args.nginx_log), Path(args.nginx_cursor), lambda events: send_events(args.socket, events))
+    print('KEYNEST_IDS_NGINX_COLLECTED=' + str(count))
 
 
 if __name__ == '__main__':
@@ -156,4 +227,4 @@ if __name__ == '__main__':
         main()
     except Exception:
         # A traceback or provider response must never print audit log contents.
-        raise SystemExit('IDS collector deferred. Check the local receiver, migration 061 and log permissions; cursor was kept.')
+        raise SystemExit('IDS collector deferred. Check the local receiver, migrations 061/062 and log permissions; cursor was kept.')

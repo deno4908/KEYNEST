@@ -79,6 +79,20 @@ export async function testSecurityCenterDb(db) {
     await db.exec("update ids_incidents set window_started=now()-interval '6 minutes',status='reviewed'");
     await db.query('select record_ids_events($1)', [JSON.stringify([event()])]);
     assert.equal(await scalar('select score from ids_incidents'), 4); assert.equal(await scalar('select status from ids_incidents'), 'watching');
+    // Nginx rejects before Node: its separate source must use the same 1-point
+    // rate-limit scoring and fenced dedup, without counting WAF rules twice.
+    await db.query('update account_controls set suspended=false where user_id=$1', [admin]);
+    const nginx = event('rate_limit', { source: 'nginx', ip: '192.0.2.75', route: '/nginx/api', count: 19 });
+    await db.query('select record_ids_events($1)', [JSON.stringify([nginx])]);
+    const nginxIncident = await row("select * from ids_incidents where ip='192.0.2.75'");
+    assert.equal(nginxIncident.score, 19); assert.equal(nginxIncident.status, 'watching');
+    assert.equal(await scalar('select count(*)::int from security_alert_emails where incident_id=$1', [nginxIncident.id]), 0);
+    const twentieth = event('rate_limit', { source: 'nginx', ip: '192.0.2.75', route: '/nginx/api' });
+    await db.query('select record_ids_events($1)', [JSON.stringify([twentieth])]);
+    await db.query('select record_ids_events($1)', [JSON.stringify([nginx, twentieth])]);
+    assert.equal(await scalar('select score from ids_incidents where id=$1', [nginxIncident.id]), 20);
+    assert.equal(await scalar('select status from ids_incidents where id=$1', [nginxIncident.id]), 'open');
+    assert.equal(await scalar('select count(*)::int from security_alert_emails where incident_id=$1 and recipient_id=$2', [nginxIncident.id, admin]), 1);
     for (const role of ['anon', 'authenticated']) {
       for (const table of ['security_settings', 'password_age', 'ids_incidents', 'ids_events', 'security_alert_emails'])
         assert.equal(await scalar('select has_table_privilege($1,$2,\'SELECT,INSERT,UPDATE,DELETE\')', [role, `public.${table}`]), false);

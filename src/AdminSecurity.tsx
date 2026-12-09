@@ -683,7 +683,11 @@ export function AdminSecurity() {
                             <div>
                               <strong>{signals[item.kind] || item.kind}</strong>
                               <span className="security-source">
-                                {item.source === "waf" ? "WAF" : "Ứng dụng"}
+                                {item.source === "waf"
+                                  ? "WAF"
+                                  : item.source === "nginx"
+                                    ? "Nginx"
+                                    : "Ứng dụng"}
                               </span>
                             </div>
                             <p>
@@ -705,7 +709,8 @@ export function AdminSecurity() {
                       icon={<Activity size={25} />}
                       title="Chưa có sự kiện gần đây"
                     >
-                      Các dấu hiệu từ ứng dụng và WAF sẽ được tổng hợp tại đây.
+                      Các dấu hiệu từ ứng dụng, Nginx và WAF sẽ được tổng hợp
+                      tại đây.
                     </EmptyState>
                   )
                 ) : data.alerts.length ? (
@@ -905,9 +910,11 @@ export function AdminSecurity() {
                     ))}
                   </div>
                   <p>
-                    Ví dụ: 20 yêu cầu bị ứng dụng trả HTTP 429 = 20 điểm. Yêu
-                    cầu thành công không được cộng điểm. IP dùng chung cần được
-                    kiểm tra thêm.
+                    Mỗi lần bị rate limit ở ứng dụng hoặc Nginx được 1 điểm. Ví
+                    dụ: 20 yêu cầu bị chặn trong cửa sổ theo dõi = 20 điểm. Giới
+                    hạn chung tính theo IP, nên các tài khoản cùng Wi-Fi có thể
+                    cùng bị giới hạn. Request thành công không được cộng điểm.
+                    Nginx cần bộ thu log trên VPS để ghi nhận.
                   </p>
                 </details>
                 <div className="security-save-bar">

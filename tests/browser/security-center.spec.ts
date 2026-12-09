@@ -172,6 +172,16 @@ test("admin dashboard shows reasons and mail status, saves age settings and revi
         ],
         events: [
           {
+            id: "nginx-event",
+            incident_id: "another-incident",
+            source: "nginx",
+            kind: "rate_limit",
+            route: "/nginx/api",
+            count: 20,
+            rule_ids: [],
+            created_at: incident.last_seen,
+          },
+          {
             id: "event",
             incident_id: incident.id,
             source: "app",
@@ -197,6 +207,9 @@ test("admin dashboard shows reasons and mail status, saves age settings and revi
     page.getByRole("button", { name: "Đã kiểm tra", exact: true }),
   ).toBeVisible();
   const security = page.locator(".security-center");
+  await expect(
+    security.locator(".security-source").getByText("Nginx", { exact: true }),
+  ).toBeVisible();
   await security.getByRole("button", { name: "Email cảnh báo" }).click();
   await expect(page.getByText("Đã gửi", { exact: true })).toBeVisible();
   await security

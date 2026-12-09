@@ -5,12 +5,19 @@ umask 077
 source_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 test -s /opt/keynest/current/server/ids-ingest.js
 test -r /var/log/keynest-waf/audit.log || { echo 'Install the KEYNEST WAF first.' >&2; exit 1; }
+test -r /var/log/keynest-waf/nginx-error.log || { echo 'Missing KEYNEST Nginx error log.' >&2; exit 1; }
 getent passwd keynest >/dev/null
 [[ ! -L /opt/keynest/deploy.lock ]] || { echo 'Unexpected deployment lock symlink.' >&2; exit 1; }
 exec 9>/opt/keynest/deploy.lock
 flock -w 300 9
 chown keynest:keynest /opt/keynest/deploy.lock
 backup="$(mktemp -d /root/keynest-before-ids.XXXXXXXX)"
+for name in keynest-ids.service keynest-ids.timer; do
+  [[ ! -f /etc/systemd/system/$name ]] || cp -a "/etc/systemd/system/$name" "$backup/$name"
+done
+[[ ! -f /usr/local/lib/keynest-ids/collect_waf.py ]] || cp -a /usr/local/lib/keynest-ids/collect_waf.py "$backup/collect_waf.py"
+if systemctl is-enabled --quiet keynest-ids.timer 2>/dev/null; then touch "$backup/timer-enabled"; fi
+if systemctl is-active --quiet keynest-ids.timer 2>/dev/null; then touch "$backup/timer-active"; fi
 install -d -m 0755 /etc/systemd/system/keynest.service.d
 if [[ -e /etc/systemd/system/keynest.service.d/ids.conf ]]; then
   cp -a /etc/systemd/system/keynest.service.d/ids.conf "$backup/ids.conf"
@@ -20,17 +27,33 @@ cat > "$backup/rollback.sh" <<'ROLLBACK'
 set -euo pipefail
 base="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 systemctl disable --now keynest-ids.timer || true
+systemctl stop keynest-ids.service || true
 if [[ -f "$base/ids.conf" ]]; then
   cp -a "$base/ids.conf" /etc/systemd/system/keynest.service.d/ids.conf
 else
   rm -f -- /etc/systemd/system/keynest.service.d/ids.conf
 fi
+for name in keynest-ids.service keynest-ids.timer; do
+  if [[ -f "$base/$name" ]]; then
+    cp -a "$base/$name" "/etc/systemd/system/$name"
+  else
+    rm -f -- "/etc/systemd/system/$name"
+  fi
+done
+if [[ -f "$base/collect_waf.py" ]]; then
+  cp -a "$base/collect_waf.py" /usr/local/lib/keynest-ids/collect_waf.py
+else
+  rm -f -- /usr/local/lib/keynest-ids/collect_waf.py
+fi
 systemctl daemon-reload
 systemctl restart keynest
+if [[ -f "$base/timer-enabled" ]]; then systemctl enable keynest-ids.timer; fi
+if [[ -f "$base/timer-active" ]]; then systemctl start keynest-ids.timer; fi
 echo KEYNEST_IDS_ROLLED_BACK
 ROLLBACK
 chmod 0700 "$backup/rollback.sh"
 trap 'code=$?; if [[ "$code" != 0 ]]; then bash "$backup/rollback.sh"; fi; exit "$code"' EXIT
+systemctl stop keynest-ids.timer keynest-ids.service 2>/dev/null || true
 install -d -m 0700 /usr/local/lib/keynest-ids /var/lib/keynest-ids
 install -m 0600 "$source_dir/collect_waf.py" /usr/local/lib/keynest-ids/collect_waf.py
 install -m 0644 "$source_dir/keynest-ids.service" /etc/systemd/system/keynest-ids.service
@@ -54,14 +77,17 @@ curl --fail --silent --show-error --retry 12 --retry-connrefused --retry-delay 1
 python3 - <<'PY'
 import json, os
 from pathlib import Path
-cursor = Path('/var/lib/keynest-ids/cursor.json')
-if not cursor.exists():
-    log = Path('/var/log/keynest-waf/audit.log').stat()
-    with cursor.open('x') as output:
-        os.fchmod(output.fileno(), 0o600)
-        json.dump({'inode': log.st_ino, 'device': log.st_dev, 'offset': log.st_size}, output)
+for name, log_name in [('cursor.json', 'audit.log'), ('nginx-cursor.json', 'nginx-error.log')]:
+    cursor = Path('/var/lib/keynest-ids') / name
+    if not cursor.exists():
+        log = (Path('/var/log/keynest-waf') / log_name).stat()
+        with cursor.open('x') as output:
+            os.fchmod(output.fileno(), 0o600)
+            json.dump({'inode': log.st_ino, 'device': log.st_dev, 'offset': log.st_size}, output)
 PY
 systemctl start keynest-ids.service
 systemctl enable --now keynest-ids.timer
 echo KEYNEST_IDS_WAF_READY
+echo KEYNEST_IDS_NGINX_READY
+echo 'Nginx rate-limit rejections now count as IDS events. Run migration 062 before testing new traffic.'
 printf 'Rollback: bash %s/rollback.sh\n' "$backup"

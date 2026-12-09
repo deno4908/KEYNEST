@@ -1,5 +1,5 @@
 [Unit]
-Description=KEYNEST sanitized WAF events collector
+Description=KEYNEST sanitized WAF and Nginx rejection collector
 After=keynest.service nginx.service
 
 [Service]

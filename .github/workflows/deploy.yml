@@ -36,7 +36,7 @@ jobs:
       - name: Test token buckets and public cache against real Redis
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends redis-server redis-tools
+          sudo apt-get install -y --no-install-recommends redis-server redis-tools nginx
           # Redis validates/chdirs to each dir directive as it parses the file.
           # A later --dir override cannot repair a missing production directory.
           redis_config="$(mktemp /tmp/keynest-test-redis.XXXXXXXX.conf)"
@@ -57,7 +57,7 @@ jobs:
           bash -n deploy/redis/install.sh
           bash -n deploy/ids/install.sh
           bash deploy/test-release-paths.sh
-          python3 -m unittest discover -s tests -p test_ids_collector.py
+          python3 -m unittest discover -s tests -p 'test_ids_*.py'
       - name: Validate database backup scripts
         run: |
           sudo apt-get update -qq

@@ -19,7 +19,7 @@ export const canonicalIp = value => {
 };
 export const idsEventInput = z.object({
   id: z.string().regex(/^[a-f0-9]{64}$/), ip: z.string().transform(canonicalIp).refine(Boolean),
-  source: z.enum(['app', 'waf']), kind: z.enum(kinds),
+  source: z.enum(['app', 'waf', 'nginx']), kind: z.enum(kinds),
   route: z.string().max(100).regex(/^\/[a-zA-Z0-9_/*.-]*$/), count: z.number().int().min(1).max(10000),
   rule_ids: z.array(z.number().int().min(1).max(9999999)).max(20).default([]),
   observed_at: z.iso.datetime({ offset: true }),
@@ -116,7 +116,7 @@ export function createSecurityCenter({ store, config, clock = Date.now, logger =
         pending.set(`${key}|retry|${row.id}`, row);
       }
       nextFlushAt = clock() + 60000;
-      if (!unavailable) logger.error('IDS storage unavailable; check migration 061. Collection will retry.');
+      if (!unavailable) logger.error('IDS storage unavailable; check security migrations 061/062. Collection will retry.');
       unavailable = true;
     } finally { flushing = false; }
   }

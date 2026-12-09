@@ -1,5 +1,5 @@
 [Unit]
-Description=Collect KEYNEST WAF metadata every minute
+Description=Collect KEYNEST WAF and Nginx rejection metadata every minute
 
 [Timer]
 OnBootSec=2min
