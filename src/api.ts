@@ -10,10 +10,11 @@ export class ApiError extends Error {
 }
 
 async function readBody(res: Response, path: string) {
-  const body = await res.json().catch(() => null);
+  const malformed = Symbol('malformed JSON');
+  const body = await res.json().catch(() => malformed);
   const limit = reportRateLimit(res, body, path);
   if (limit) throw new ApiError(limit.message, res.status, limit.code, limit.retryAfter);
-  if (body === null || typeof body !== 'object') {
+  if (body === malformed) {
     throw new ApiError('Máy chủ chưa phản hồi đúng. Vui lòng thử lại sau.', res.ok ? 502 : res.status);
   }
   return body;
@@ -38,7 +39,7 @@ async function refreshAccess(): Promise<boolean> {
       headers: { 'X-App-Request': 'keynest' },
     });
     const body = await readBody(res, '/auth/refresh');
-    if (res.status === 403 && body.code === 'REGION_RESTRICTED') {
+    if (res.status === 403 && body?.code === 'REGION_RESTRICTED') {
       accessToken = null;
       throw rejectRegion();
     }
@@ -79,23 +80,23 @@ export async function api<T>(
   };
   let res = await send();
   let body = await readBody(res, path);
-  if (body.code === 'REGION_RESTRICTED') { accessToken = null; throw rejectRegion(); }
-  if (!recovery && res.status === 401 && body.code === 'AUTH_REQUIRED' && await refreshAccess()) {
+  if (body?.code === 'REGION_RESTRICTED') { accessToken = null; throw rejectRegion(); }
+  if (!recovery && res.status === 401 && body?.code === 'AUTH_REQUIRED' && await refreshAccess()) {
     res = await send();
     body = await readBody(res, path);
-    if (body.code === 'REGION_RESTRICTED') { accessToken = null; throw rejectRegion(); }
+    if (body?.code === 'REGION_RESTRICTED') { accessToken = null; throw rejectRegion(); }
   }
   receiveToken(res);
-  if (res.status === 403 && body.code === 'ACTION_VERIFICATION_REQUIRED' && typeof options.body === 'string') {
+  if (res.status === 403 && body?.code === 'ACTION_VERIFICATION_REQUIRED' && typeof options.body === 'string') {
     actionProof = await requestActionProof(path, JSON.parse(options.body));
     res = await send(); body = await readBody(res, path); receiveToken(res);
   }
   if (path === '/auth/logout' && res.ok) accessToken = null;
-  if (path === '/auth/login' && (body.code === 'ADMIN_OTP_REQUIRED' || body.admin_otp_required || body.code === 'MFA_REQUIRED' || body.mfa_required)) {
+  if (path === '/auth/login' && (body?.code === 'ADMIN_OTP_REQUIRED' || body?.admin_otp_required || body?.code === 'MFA_REQUIRED' || body?.mfa_required)) {
     // Cosmetic only: the welcome still requires an authenticated /me response.
     try { sessionStorage.setItem('kn-oauth-welcome', JSON.stringify({ provider: 'email', expires: Date.now() + 600000 })); } catch { /* Optional storage. */ }
   }
-  if (body.code === "ADMIN_OTP_REQUIRED" || body.admin_otp_required) {
+  if (body?.code === "ADMIN_OTP_REQUIRED" || body?.admin_otp_required) {
     if (
       typeof window !== 'undefined' &&
       !["/admin-verification", "/two-factor"].includes(window.location.pathname)
@@ -103,11 +104,11 @@ export async function api<T>(
       redirectTo("/admin-verification");
     throw new Error("Vui lòng xác minh OTP email dành cho admin.");
   }
-  if (body.code === "MFA_REQUIRED" || body.mfa_required) {
+  if (body?.code === "MFA_REQUIRED" || body?.mfa_required) {
     redirectTo("/two-factor");
     throw new Error("Vui lòng xác minh hai bước.");
   }
-  if (!res.ok) throw new ApiError(body.error || "Không thể kết nối.", res.status, body.code, body.retry_after);
+  if (!res.ok) throw new ApiError(body?.error || "Không thể kết nối.", res.status, body?.code, body?.retry_after);
   if (
     !['GET', 'HEAD', 'OPTIONS'].includes((options.method || 'GET').toUpperCase()) &&
     typeof window !== 'undefined' &&

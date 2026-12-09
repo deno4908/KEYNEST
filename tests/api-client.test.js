@@ -203,6 +203,30 @@ test('HTML 429 from a proxy reports its Retry-After and never replays a write', 
   assert.equal(getRateLimit().retryAfter, 12);
 });
 
+test('saving admin/seller variants accepts their JSON UUID response and other valid JSON values', async t => {
+  let result = '11111111-1111-4111-8111-111111111111', writes = 0;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url === '/api/auth/refresh') return response({}, 401);
+    if (options.method === 'POST') writes++;
+    return response(result);
+  });
+  const { post, api } = await client();
+  for (const scope of ['admin', 'seller']) {
+    assert.equal(await post(`/${scope}/products/product-id/variants`, { name: 'New variant' }), result);
+  }
+  assert.equal(writes, 2);
+  for (const value of [true, 42, null, [], {}]) {
+    result = value;
+    assert.deepEqual(await api('/config'), value);
+  }
+});
+
+test('malformed successful proxy responses still produce a readable error', async t => {
+  t.mock.method(globalThis, 'fetch', async () => new Response('<h1>Proxy error</h1>', { status: 200 }));
+  const { api } = await client();
+  await assert.rejects(api('/config'), error => error.status === 502 && /Máy chủ chưa phản hồi đúng/.test(error.message));
+});
+
 test('rate-limited refresh is reported before sending the private request', async t => {
   let calls = 0;
   t.mock.method(globalThis, 'fetch', async url => {
