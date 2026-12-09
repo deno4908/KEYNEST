@@ -2,6 +2,7 @@ import { rejectRegion } from './region';
 import { publishDataChange } from './dataChanges';
 import { requestActionProof } from './action-proof';
 import { reportRateLimit } from './rate-limit';
+import { receiveIpBlock } from './ip-access';
 let accessToken: string | null = null;
 let initialized = false;
 let refreshing: Promise<boolean> | null = null;
@@ -12,6 +13,7 @@ export class ApiError extends Error {
 async function readBody(res: Response, path: string) {
   const malformed = Symbol('malformed JSON');
   const body = await res.json().catch(() => malformed);
+  if (res.status === 403 && receiveIpBlock(body)) throw new ApiError('Kết nối này đã bị chặn truy cập.', 403, 'IP_BANNED');
   const limit = reportRateLimit(res, body, path);
   if (limit) throw new ApiError(limit.message, res.status, limit.code, limit.retryAfter);
   if (body === malformed) {

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ArrowRight, TriangleAlert, X } from "lucide-react";
 import "./academic-notice.css";
+import { currentIpBlock } from './ip-access';
 
 const storageKey = "kn-academic-notice-dismissed-v1";
 
@@ -17,6 +18,12 @@ export function AcademicNotice() {
   const continueRef = useRef<HTMLButtonElement>(null);
   const titleId = useId();
   const descriptionId = useId();
+  useEffect(() => {
+    const blocked = () => setVisible(false);
+    if (currentIpBlock()) blocked();
+    window.addEventListener('keynest:ip-blocked', blocked);
+    return () => window.removeEventListener('keynest:ip-blocked', blocked);
+  }, []);
 
   useEffect(() => {
     if (!visible) return;

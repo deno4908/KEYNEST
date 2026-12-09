@@ -1,5 +1,231 @@
 import { test, expect } from "@playwright/test";
 import { createPasswordTransport } from "../../server/password-transport.js";
+import { ipBlockedPage } from "../../shared/ip-blocked-page.js";
+
+test("admin manually bans and unbans IPs with confirmation, private reason, self-ban protection and responsive dialogs", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await fixture(page, true);
+  let ban: {
+    id: string;
+    ip: string;
+    reason: string;
+    expires_at: string | null;
+    created_at: string;
+  } | null = null;
+  let writes = 0,
+    deletes = 0;
+  const access = () => ({
+    ready: true,
+    unavailable: false,
+    current_ip: "2001:db8::10",
+    active_count: ban ? 1 : 0,
+  });
+  await page.route("**/api/admin/security?*", (route) =>
+    route.fulfill({
+      json: {
+        settings: {
+          password_expiry_enabled: true,
+          password_max_age_days: 1,
+          ids_email_enabled: true,
+          ids_threshold: 20,
+          ids_window_seconds: 300,
+          ids_email_cooldown_minutes: 60,
+        },
+        incidents: [
+          {
+            id: "incident",
+            ip: "2001:db8:1234:5678:abcd:ef01:2345:6789",
+            status: "open",
+            score: 342,
+            event_count: 342,
+            signals: { rate_limit: 342 },
+            rule_ids: [],
+            first_seen: new Date().toISOString(),
+            last_seen: new Date().toISOString(),
+            window_started: new Date().toISOString(),
+            ban,
+          },
+        ],
+        total: 1,
+        page: 1,
+        demo: false,
+        mail_configured: true,
+        alerts: [],
+        events: [],
+        ip_access: access(),
+        collector: {
+          pending: 0,
+          dropped: 0,
+          last_flush: null,
+          unavailable: false,
+          waf_connected: true,
+          socket_enabled: true,
+        },
+      },
+    }),
+  );
+  await page.route("**/api/admin/security/ip-bans**", async (route) => {
+    if (route.request().method() === "POST") {
+      writes++;
+      const input = route.request().postDataJSON();
+      expect(input.duration_minutes).toBe(1440);
+      ban = {
+        id: "11111111-1111-4111-8111-111111111111",
+        ...input,
+        expires_at: new Date(Date.now() + 86400000).toISOString(),
+        created_at: new Date().toISOString(),
+      };
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      return route.fulfill({ json: { ok: true, ban } });
+    }
+    if (route.request().method() === "DELETE") {
+      deletes++;
+      if (deletes === 1)
+        return route.fulfill({
+          status: 503,
+          json: {
+            error: "Chưa cập nhật được danh sách chặn IP. Vui lòng thử lại.",
+          },
+        });
+      ban = null;
+      return route.fulfill({ json: { ok: true } });
+    }
+    return route.fulfill({
+      json: {
+        ...access(),
+        bans: ban ? [ban] : [],
+        total: ban ? 1 : 0,
+        page: 1,
+      },
+    });
+  });
+  await page.goto("/admin?tab=security");
+  const security = page.locator(".security-center");
+  await security
+    .getByRole("table")
+    .getByRole("button", { name: "Chặn IP", exact: true })
+    .click();
+  const modal = page.getByRole("dialog", { name: "Chặn địa chỉ IP" });
+  await expect(modal.getByLabel("Địa chỉ IP", { exact: true })).toHaveValue(
+    "2001:db8:1234:5678:abcd:ef01:2345:6789",
+  );
+  await modal.getByLabel("Thời hạn chặn").selectOption("1440");
+  await modal
+    .getByLabel("Lý do chặn")
+    .fill("Gửi nhiều yêu cầu liên tục sau khi bị giới hạn.");
+  await modal.screenshot({
+    path: ".data/security-changes/ip-ban-dialog-mobile.png",
+    animations: "disabled",
+  });
+  const submit = modal.getByRole("button", { name: "Xác nhận chặn IP" });
+  await submit.click();
+  await expect(modal).toHaveCount(0);
+  expect(writes).toBe(1);
+  await expect(security.locator(".security-banned-badge")).toBeVisible();
+  await expect(
+    security.getByText("Gửi nhiều yêu cầu liên tục sau khi bị giới hạn.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  for (const width of [320, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+  }
+  await security.screenshot({
+    path: ".data/security-changes/ip-ban-admin-desktop.png",
+    animations: "disabled",
+  });
+  await security.getByRole("button", { name: "Bỏ chặn", exact: true }).click();
+  const unban = page.getByRole("dialog", { name: "Cho phép truy cập lại" });
+  await unban.getByRole("button", { name: "Hủy", exact: true }).click();
+  expect(deletes).toBe(0);
+  await security.getByRole("button", { name: "Bỏ chặn", exact: true }).click();
+  await unban.getByRole("button", { name: "Xác nhận bỏ chặn" }).click();
+  await expect(unban.getByRole("alert")).toContainText("Chưa cập nhật");
+  await unban.getByRole("button", { name: "Xác nhận bỏ chặn" }).click();
+  await expect(unban).toHaveCount(0);
+  await expect(security.getByText("Chưa có IP nào đang bị chặn")).toBeVisible();
+  await security
+    .locator(".security-bans")
+    .getByRole("button", { name: "Chặn IP", exact: true })
+    .click();
+  await modal.getByLabel("Địa chỉ IP", { exact: true }).fill("2001:db8::10");
+  await expect(
+    modal.getByRole("button", { name: "Xác nhận chặn IP" }),
+  ).toBeDisabled();
+  await expect(modal.getByRole("alert")).toContainText("IP bạn đang dùng");
+  await page.keyboard.press("Escape");
+  await expect(modal).toHaveCount(0);
+});
+
+test("ban responses replace the active app and dialogs with a private accessible blocked screen; origin HTML works without JS", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await fixture(page);
+  await page.addInitScript(() =>
+    localStorage.removeItem("kn-academic-notice-dismissed-v1"),
+  );
+  await page.route("**/api/products", (route) =>
+    route.fulfill({
+      status: 403,
+      json: {
+        code: "IP_BANNED",
+        error: "Blocked",
+        expires_at: "2027-01-01T00:00:00Z",
+        reason: "SERVER_PRIVATE_REASON",
+      },
+    }),
+  );
+  await page.goto("/");
+  await expect(
+    page.getByRole("heading", { name: "Kết nối này đã bị chặn" }),
+  ).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByText("SERVER_PRIVATE_REASON")).toHaveCount(0);
+  await expect(page.locator(".header-main")).toHaveCount(0);
+  await expect(
+    page.getByRole("link", { name: "Thử truy cập lại" }),
+  ).toHaveAttribute("href", "/");
+  await expect(page.getByText("01/01/2027", { exact: false })).toBeVisible();
+  await page.screenshot({
+    path: ".data/security-changes/ip-blocked-mobile.png",
+    animations: "disabled",
+  });
+  for (const width of [320, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+  }
+  await page.screenshot({
+    path: ".data/security-changes/ip-blocked-desktop.png",
+    animations: "disabled",
+  });
+  await page.route("**/origin-blocked-fixture", (route) =>
+    route.fulfill({
+      status: 403,
+      contentType: "text/html",
+      body: ipBlockedPage(null, true),
+    }),
+  );
+  await page.goto("/origin-blocked-fixture");
+  await expect(
+    page.getByRole("heading", { name: "Kết nối này đã bị chặn" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Cần quản trị viên xem xét", { exact: true }),
+  ).toBeVisible();
+  expect(await page.locator("script").count()).toBe(0);
+});
 
 async function fixture(page: import("@playwright/test").Page, admin = false) {
   const transport = createPasswordTransport("ab".repeat(32));

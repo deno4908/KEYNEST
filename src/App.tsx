@@ -1,4 +1,6 @@
 import { useAccountCart } from "./useAccountCart";
+import { currentIpBlock } from './ip-access';
+import { IpBlocked } from './IpBlocked';
 import { useLiveProducts } from "./useLiveProducts";
 import { NotificationProvider, NotificationBadge, NotificationsPage } from './Notifications';
 import { TwoFactor } from "./TwoFactor";
@@ -319,6 +321,12 @@ export function Art({
   );
 }
 export function App() {
+  const [ipBlock, setIpBlock] = useState(currentIpBlock);
+  useEffect(() => {
+    const blocked = () => setIpBlock(currentIpBlock());
+    window.addEventListener('keynest:ip-blocked', blocked);
+    return () => window.removeEventListener('keynest:ip-blocked', blocked);
+  }, []);
   const [products, setProducts] = useState<Product[]>([]),
     [user, setUser] = useState<User | null>(null),
     [ready, setReady] = useState(false),
@@ -349,7 +357,7 @@ export function App() {
     return () => { window.removeEventListener('keynest:password-expired', expired); window.clearTimeout(timer); };
   }, [user?.id, user?.password_expires_at, user?.password_expired]);
   const { cart, setCart, cartReady, cartError, retryCart, flushCart } = useAccountCart(user?.id, ready, notify);
-  useLiveProducts(catalogReady, setProducts);
+  useLiveProducts(catalogReady && !ipBlock, setProducts);
   const [adding, setAdding] = useState(false);
   const [regionRestricted, setRegionRestricted] = useState(isRegionRestricted);
   useEffect(() => {
@@ -452,6 +460,7 @@ export function App() {
       notify((e as Error).message, true);
     }
   };
+  if (ipBlock) return <IpBlocked block={ipBlock} />;
   if (regionRestricted) return <RegionRestricted />;
   return (
     <StoreContext.Provider

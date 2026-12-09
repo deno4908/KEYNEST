@@ -1,4 +1,5 @@
 import { reportRateLimit } from './rate-limit';
+import { receiveIpBlock } from './ip-access';
 
 const message = 'KEYNEST hiện chỉ hoạt động tại Việt Nam.';
 let restricted = false;
@@ -15,6 +16,7 @@ export function checkRegion(): Promise<boolean> {
   checking = (async () => {
     const response = await fetch('/api/region', { cache: 'no-store', credentials: 'same-origin', signal: AbortSignal.timeout(10000) });
     const body = await response.json().catch(() => ({}));
+    if (response.status === 403 && receiveIpBlock(body)) return false;
     const limit = reportRateLimit(response, body, '/region');
     if (limit) throw new Error(limit.message);
     if (body.allowed === false || body.code === 'REGION_RESTRICTED') { rejectRegion(); return false; }

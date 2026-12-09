@@ -9,6 +9,7 @@ import { createApiLimits } from './rate-limits.js';
 import { z, ZodError } from "zod";
 import { inventoryInput } from './inventory-input.js';
 import { createSecurityCenter } from './security-center.js';
+import { createIpAccess } from './ip-access.js';
 import { applyPasswordPolicy, demoPasswordPolicy, passwordUser } from './password-expiry.js';
 import { createSecurityEmailWorker } from './security-alerts.js';
 import { startIdsIngest } from './ids-ingest.js';
@@ -102,7 +103,8 @@ const paymentIngress = createPaymentIngress({
   topic: infraConfig.topic,
 });
 export const operations = createOperations(store);
-export const securityCenter = createSecurityCenter({ store, config });
+export const ipAccess = createIpAccess({ store });
+export const securityCenter = createSecurityCenter({ store, config, ipAccess });
 const categoryStore = createCategories(store);
 export const app = express();
 const publicCache = createPublicDataCache({ shared: infrastructure.publicCache });
@@ -117,6 +119,7 @@ const publicProduct = identifier => publicRead(`product:${identifier}`, async ()
 });
 let catalogRevision;
 const catalogLive = createCatalogLive(publicProducts, {
+  isAllowed: address => !ipAccess.lookup(address),
   version: config.mode === 'supabase' ? async () => {
     const revision = await store.catalogVersion();
     if (revision === null || (catalogRevision !== undefined && revision !== catalogRevision)) await publicCache.clear();
@@ -163,6 +166,7 @@ app.use(
     },
   }),
 );
+app.use(ipAccess.middleware);
 app.use("/api", (req, res, next) => {
   res.setHeader("Cache-Control", "no-store");
   next();
@@ -239,6 +243,7 @@ app.post('/api/auth/refresh', sessionRefreshHandler({ config, makeAuthClient, st
 const authorized = Symbol('authorized-request');
 const auth = async (req, res, next) => {
   try {
+    ipAccess.requireAllowed(req.ip || req.socket?.remoteAddress);
     if (req[authorized]) return next();
     let verifiedToken = req.cookies.kn_session;
     if (config.mode === "demo") {
@@ -286,6 +291,7 @@ const uuid = z.uuid();
 app.use('/api', apiAccessGuard({ auth, admin }));
 app.use('/api', apiLimits.authenticated);
 app.use('/api', securityCenter.router);
+app.use('/api', ipAccess.router);
 const actionVerification = createActionVerification({ config, store, makeAuthClient, nonceStore: actionNonces, limiter });
 app.use('/api', actionVerification.guard);
 app.use('/api/auth/action-verification', actionVerification.router);
@@ -296,6 +302,10 @@ const chatSellers = createSellers(store);
 const supportMessage = z.object({ id: z.uuid(), body: z.string().trim().min(3).max(3000) }).strict();
 export const chatLive = createChatLive({
   origin: config.origin,
+  checkUpgrade: request => {
+    request.app = app;
+    ipAccess.requireAllowed(Reflect.get(express.request, 'ip', request));
+  },
   authorize: context => new Promise((resolveUser, reject) => {
     const request = { ...context, headers: { ...context.headers }, cookies: { ...context.cookies },
       originalUrl: '/api/chat/live-ticket', get(name) { return this.headers[name.toLowerCase()]; } };
@@ -333,7 +343,7 @@ export const chatLive = createChatLive({
 });
 app.post('/api/chat/live-ticket', limiter(30, 60000, 'chat-ticket'), async (req, res) => {
   const { topic } = z.object({ topic: z.string().max(80) }).strict().parse(req.body);
-  const context = { headers: { authorization: req.headers.authorization, 'user-agent': req.get('user-agent') },
+  const context = { ip: req.ip, headers: { authorization: req.headers.authorization, 'user-agent': req.get('user-agent') },
     cookies: { kn_session: req.cookies.kn_session, kn_admin_verified: req.cookies.kn_admin_verified } };
   res.json(await chatLive.issue(topic, req.user, context));
 });
@@ -1343,6 +1353,7 @@ export function createServer() {
   return server;
 }
 if (process.env.NODE_ENV !== "test") {
+  await ipAccess.refresh();
   const idsIngest = await startIdsIngest({ path: config.idsSocket, record: securityCenter.record });
   const server = createServer().listen(
     config.port,
@@ -1354,6 +1365,8 @@ if (process.env.NODE_ENV !== "test") {
   );
   const idsTimer = setInterval(() => void securityCenter.flush(), 5000);
   idsTimer.unref();
+  const ipBanTimer = setInterval(() => void ipAccess.refresh(), 5000);
+  ipBanTimer.unref();
   const securityEmailWorker = createSecurityEmailWorker({ store, config });
   const securityEmailTimer = setInterval(() => void securityEmailWorker.tick(), 15000);
   securityEmailTimer.unref();
@@ -1385,7 +1398,7 @@ if (process.env.NODE_ENV !== "test") {
     clearInterval(timer);
     clearInterval(receiptTimer);
     clearInterval(supportEmailTimer);
-    clearInterval(idsTimer); clearInterval(securityEmailTimer);
+    clearInterval(idsTimer); clearInterval(securityEmailTimer); clearInterval(ipBanTimer);
     await idsIngest?.close();
     await securityCenter.flush();
     clearInterval(tingeeTimer);

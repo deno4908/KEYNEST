@@ -9,6 +9,344 @@
   min-width: 0;
   color: var(--security-text);
 }
+
+.security-bans .security-card-heading > button {
+  flex-shrink: 0;
+}
+.security-ban-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 0 22px 18px;
+  color: var(--security-muted);
+  font-size: 11px;
+}
+.security-ban-summary code {
+  color: #c6cbd4;
+  overflow-wrap: anywhere;
+}
+.security-ban-summary > span {
+  min-width: 0;
+}
+.security-ban-summary button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #e0aa8e;
+  background: none;
+  border: 0;
+  padding: 5px 0;
+  font-size: 11px;
+}
+.security-ban-summary svg {
+  transition: transform 0.2s ease;
+}
+.security-ban-summary .is-expanded {
+  transform: rotate(180deg);
+}
+.security-bans .security-ban-info,
+.security-bans .security-ban-warning {
+  margin: 0 22px 20px;
+}
+.security-ban-warning,
+.security-ban-info {
+  color: #c9b0a0;
+  background: #b47d3510;
+  border: 1px solid #b4874238;
+  border-radius: 9px;
+  padding: 12px 14px;
+  font-size: 12px;
+  line-height: 1.8;
+}
+.security-ban-warning button {
+  margin-left: 12px;
+  border: 0;
+  background: none;
+  color: #f0b48f;
+  text-decoration: underline;
+}
+.security-ban-list {
+  border-top: 1px solid var(--security-border);
+  padding: 0 22px;
+}
+.security-ban-list > p {
+  padding: 20px 0;
+  color: var(--security-muted);
+  font-size: 12px;
+}
+.security-ban-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 20px 0;
+}
+.security-ban-row + .security-ban-row {
+  border-top: 1px solid #ffffff0a;
+}
+.security-ban-row > div {
+  min-width: 0;
+}
+.security-ban-row code {
+  font-size: 13px;
+  color: #e5c0ab;
+  overflow-wrap: anywhere;
+}
+.security-ban-row p {
+  font-size: 12px;
+  color: #b0b7c4;
+  margin: 6px 0 8px;
+  overflow-wrap: anywhere;
+}
+.security-ban-row small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--security-muted);
+  font-size: 10px;
+}
+.security-ban-row > button {
+  flex-shrink: 0;
+}
+.security-ban-empty {
+  padding: 30px 12px;
+  text-align: center;
+  color: var(--security-muted);
+}
+.security-ban-empty > svg {
+  color: #7fae98;
+  margin-bottom: 8px;
+}
+.security-ban-empty strong {
+  display: block;
+  font-size: 13px;
+  color: #d6dce6;
+}
+.security-ban-empty p {
+  font-size: 11px;
+  line-height: 1.8;
+  margin-top: 6px;
+}
+.security-banned-badge {
+  color: #efac8b;
+  background: #efad8c12;
+  border: 1px solid #efad8c30;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  width: fit-content;
+  font-size: 9px;
+  margin-top: 7px;
+}
+.security-action-cell .security-ban-trigger {
+  margin-bottom: 8px;
+}
+.security-ban-dialog {
+  width: min(480px, calc(100vw - 32px));
+  max-height: calc(100svh - 40px);
+  margin: auto;
+  padding: 28px;
+  border: 1px solid #3c3936;
+  border-radius: 20px;
+  background: #1a1b1f;
+  color: #e8ecf3;
+  box-shadow: 0 26px 90px #0008;
+  overflow-y: auto;
+  animation: security-ban-enter 0.22s ease both;
+}
+.security-ban-dialog::backdrop {
+  background: #07080cbd;
+  backdrop-filter: blur(5px);
+}
+.security-ban-dialog * {
+  box-sizing: border-box;
+}
+.security-ban-dialog .security-eyebrow {
+  color: #dba083;
+  font-size: 10px;
+  letter-spacing: 1.6px;
+  margin: 24px 0 8px;
+}
+.security-ban-dialog h2 {
+  font-size: 24px;
+  line-height: 1.4;
+  letter-spacing: -0.6px;
+  margin: 0 0 10px;
+}
+.security-ban-dialog-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+}
+.security-ban-dialog-icon {
+  color: #efad8c;
+  border: 1px solid #6c4b38;
+  background: #efad8c0c;
+  width: 52px;
+  height: 52px;
+  border-radius: 15px;
+  display: grid;
+  place-items: center;
+}
+.security-ban-dialog-top .icon-button {
+  color: #939ba9;
+}
+.security-ban-dialog-intro {
+  font-size: 12px;
+  line-height: 1.8;
+  color: #939eae;
+  margin: 0 0 24px;
+}
+.security-ban-dialog label {
+  display: grid;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #c8cdd7;
+  margin: 18px 0 0;
+}
+.security-ban-dialog input,
+.security-ban-dialog textarea,
+.security-ban-dialog select {
+  width: 100%;
+  border: 1px solid #353943;
+  border-radius: 9px;
+  padding: 12px;
+  color: #e8ecf3;
+  background: #13151a;
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+.security-ban-dialog input:focus,
+.security-ban-dialog textarea:focus,
+.security-ban-dialog select:focus {
+  border-color: #d69e7c;
+  box-shadow: 0 0 0 3px #efad8c12;
+}
+.security-ban-dialog textarea {
+  resize: vertical;
+  min-height: 88px;
+}
+.security-ban-dialog label small {
+  color: #838c9b;
+  font-size: 10px;
+  font-weight: 400;
+}
+.security-ban-dialog-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  color: #b5a18c;
+  background: #d8a16009;
+  border: 1px solid #d8a16026;
+  border-radius: 9px;
+  padding: 13px;
+  margin-top: 20px;
+  font-size: 11px;
+  line-height: 1.7;
+}
+.security-ban-dialog-note svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.security-ban-error {
+  font-size: 12px;
+  color: #f4a7a7;
+  line-height: 1.7;
+  border: 1px solid #cc555540;
+  background: #cc555510;
+  border-radius: 8px;
+  padding: 12px;
+  margin: 16px 0 0;
+}
+.security-ban-confirm {
+  background: #101216;
+  border: 1px solid #34373f;
+  border-radius: 12px;
+  padding: 18px;
+}
+.security-ban-confirm code {
+  color: #efba9e;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.security-ban-confirm p {
+  color: #9aa4b5;
+  font-size: 12px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+  margin: 10px 0 0;
+}
+.security-ban-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  border-top: 1px solid #ffffff0b;
+  margin-top: 24px;
+  padding-top: 20px;
+}
+.security-ban-dialog-actions .button {
+  font-size: 12px;
+  min-height: 42px;
+}
+.security-ban-dialog-actions .security-ban-submit {
+  background: #bd6645;
+  border-color: #bd6645;
+  color: #fff5ef;
+}
+@keyframes security-ban-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@media (max-width: 600px) {
+  .security-bans .security-card-heading {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+  .security-ban-summary {
+    padding: 0 16px 16px;
+  }
+  .security-ban-list {
+    padding: 0 16px;
+  }
+  .security-ban-row {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .security-bans .security-ban-info,
+  .security-bans .security-ban-warning {
+    margin-left: 16px;
+    margin-right: 16px;
+  }
+  .security-ban-dialog {
+    padding: 22px 20px;
+  }
+  .security-ban-dialog-actions > button {
+    flex: 1;
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .security-ban-dialog {
+    animation: none;
+  }
+  .security-ban-summary svg {
+    transition: none;
+  }
+}
 .security-center > *,
 .security-center section,
 .security-center fieldset {

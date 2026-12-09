@@ -15,7 +15,12 @@ export const canonicalIp = value => {
   if (typeof value !== 'string') return null;
   const normalized = value.startsWith('::ffff:') && isIP(value.slice(7)) === 4 ? value.slice(7) : value;
   if (!isIP(normalized) || normalized.includes('%')) return null;
-  return normalized.includes(':') ? new URL(`http://[${normalized}]/`).hostname.slice(1, -1) : normalized;
+  if (!normalized.includes(':')) return normalized;
+  const compressed = new URL(`http://[${normalized}]/`).hostname.slice(1, -1);
+  const mapped = /^::ffff:([a-f0-9]{1,4}):([a-f0-9]{1,4})$/.exec(compressed);
+  if (!mapped) return compressed;
+  const high = parseInt(mapped[1], 16), low = parseInt(mapped[2], 16);
+  return `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`;
 };
 export const idsEventInput = z.object({
   id: z.string().regex(/^[a-f0-9]{64}$/), ip: z.string().transform(canonicalIp).refine(Boolean),
@@ -26,7 +31,7 @@ export const idsEventInput = z.object({
 }).strict();
 const setupError = () => Object.assign(new AppError('Trung tâm bảo mật chưa sẵn sàng. Cần áp dụng migration 061_security_center.sql.', 503), { code: 'SECURITY_SETUP_REQUIRED' });
 
-export function createSecurityCenter({ store, config, clock = Date.now, logger = console }) {
+export function createSecurityCenter({ store, config, ipAccess, clock = Date.now, logger = console }) {
   const demo = !!store.db, pending = new Map();
   let flushing = false, dropped = 0, nextFlushAt = 0, nextPruneAt = 0, lastFlush = null, unavailable = false;
   if (demo) {
@@ -123,6 +128,7 @@ export function createSecurityCenter({ store, config, clock = Date.now, logger =
   function observe(req, res, next) {
     const path = (req.originalUrl || '').split('?')[0].toLowerCase();
     res.once('finish', () => {
+      if (req.ipBanned) return; // A manual block is not another IDS signal.
       const code = res.statusCode;
       const kind = req.idsSignal || (code === 429 ? 'rate_limit'
         : path === '/api/auth/login' && code === 401 ? 'auth_failure'
@@ -154,7 +160,8 @@ export function createSecurityCenter({ store, config, clock = Date.now, logger =
       events = await query(store.client.from('ids_events').select('id,incident_id,source,kind,route,count,rule_ids,created_at').order('created_at', { ascending: false }).limit(30));
       wafSeen = (await query(store.client.from('ids_events').select('id').eq('source', 'waf').limit(1))).length > 0;
     }
-    res.json({ settings: policy, incidents, total, page, alerts, events,
+    res.json({ settings: policy, incidents: incidents.map(row => ({ ...row, ban: ipAccess?.lookup(row.ip) || null })), total, page, alerts, events,
+      ip_access: ipAccess?.status(req.ip),
       collector: { pending: pending.size, dropped, last_flush: lastFlush, unavailable,
         waf_connected: wafSeen, socket_enabled: !!config.idsSocket },
       mail_configured: !!config.securityEmails?.enabled, demo });

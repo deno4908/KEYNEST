@@ -210,6 +210,18 @@ Nhập kho và giao hàng thủ công gửi JSON `{ "entries": ["..."] }`. OWASP
 
 Mật khẩu 10–128 ký tự, gồm hoa/thường/số. Đổi/reset chặn mật khẩu hiện tại và mật khẩu đã thay thế trong 30 ngày. Không lưu mật khẩu rõ trong hồ sơ cửa hàng. Thay trực tiếp ngoài ứng dụng không đi qua toàn bộ chính sách API; cần hạn chế quyền quản trị Supabase.
 
+### Chặn IP thủ công trong Admin
+
+Chạy thêm [063_ip_access_controls.sql](supabase/migrations/063_ip_access_controls.sql) sau bước 062. Mở **Admin → Bảo mật & IDS → Kiểm soát IP**, hoặc bấm **Chặn IP** trên một dòng nghi vấn. Hộp xác nhận yêu cầu IPv4/IPv6 đầy đủ, lý do riêng cho admin và thời hạn 15 phút / 1 giờ / 1 ngày / 7 ngày / đến khi bỏ chặn. Có danh sách phân trang và xác nhận **Bỏ chặn**. Không chặn CIDR/subnet, không tự chặn theo điểm IDS, không cho chặn IP đang dùng để quản trị. Mọi tài khoản cùng IP đều bị ảnh hưởng. Ban được lưu độc lập với dữ liệu IDS nên việc dọn sự kiện không xóa ban.
+
+Đây là chặn ở ứng dụng Node, không phải rule firewall/Cloudflare. Middleware kiểm tra trước JSON/Auth/API; trả HTTP 403 với `IP_BANNED`, trang HTML đầy đủ khi mở website và màn hình tương ứng trong SPA đang dùng. Lý do nội bộ không xuất hiện trên trang bị chặn. Snapshot riêng tối đa 10.000 ban hoạt động, tải một lần khi khởi động và cập nhật mỗi 5 giây; thao tác admin có hiệu lực ngay trên process xử lý, process khác chậm tối đa một chu kỳ khi DB hoạt động. Hết hạn được kiểm tra mỗi request, không đợi cron. Khi refresh lỗi, giữ ban đã tải đến hết hạn; process mới chưa tải được danh sách trả 503 cho đến khi DB phục hồi. Khi chưa cài migration 063, web tiếp tục chạy và phần quản lý IP báo cần cài đặt.
+
+Không lấy IP trực tiếp từ header do client gửi: Nginx/Cloudflare và cấu hình `TRUST_PROXY` hiện có phải xác định đúng IP. Giữ route health và hai callback thanh toán POST chính xác trong ngoại lệ; các callback vẫn phải qua xác thực chữ ký/token riêng. Các request có thể vẫn bị Nginx/WAF/rate limit xử lý trước khi tới Node. Chat kiểm tra ban khi Upgrade và khi xác thực gửi/nhận; stream danh mục đang mở ngừng gửi khi phát hiện ban. Nếu bị chặn nhầm và không còn mạng quản trị truy cập được, chủ database có thể thu hồi đúng ban trong Supabase SQL Editor:
+
+```sql
+update public.ip_bans set revoked_at=now() where ip='IP_CAN_BO_CHAN'::inet and revoked_at is null;
+```
+
 ### Trung tâm bảo mật, IDS và hạn mật khẩu
 
 Áp dụng [061_security_center.sql](supabase/migrations/061_security_center.sql), sau đó [062_ids_nginx_rate_limits.sql](supabase/migrations/062_ids_nginx_rate_limits.sql), rồi mở **Admin → Bảo mật & IDS**. Đã chạy 061 thì chỉ chạy thêm 062. Bản code vẫn phục vụ web khi chưa có bước 061; dashboard báo cần migration và hạn mật khẩu chỉ bắt đầu khi schema mới được áp dụng. Bước 062 cho phép nguồn Nginx, giữ điểm và chính sách hiện có. Không chạy lại toàn bộ database.sql trên database đã có dữ liệu.

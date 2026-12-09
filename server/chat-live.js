@@ -11,7 +11,7 @@ const frame = z.object({ id: z.uuid(), input: z.unknown() }).strict();
 
 // One Node process owns the live connections. Idle sockets never query the DB.
 // Every delivery and command revalidates the original authenticated session.
-export function createChatLive({ origin, authorize, load, command,
+export function createChatLive({ origin, authorize, load, command, checkUpgrade = () => {},
   lifetimeMs = 300000, heartbeatMs = 25000, ticketMs = 30000,
   maxClients = 500, maxPerUser = 6, writeLimit = 20,
 }) {
@@ -144,6 +144,7 @@ export function createChatLive({ origin, authorize, load, command,
         if (!protocols.includes('keynest-chat') || !ticket || ticket.expires <= Date.now()) return reject('401 Unauthorized');
         if (clients.size >= maxClients || count(ticket.uid) >= maxPerUser) return reject('429 Too Many Requests');
         try {
+          checkUpgrade(request);
           const user = await authorize(ticket.context);
           if (user.id !== ticket.uid) return reject('401 Unauthorized');
           if (socket.destroyed) return;

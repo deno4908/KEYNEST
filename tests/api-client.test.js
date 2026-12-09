@@ -6,22 +6,27 @@ import ts from 'typescript';
 async function client() {
   const source = await readFile(new URL('../src/api.ts', import.meta.url), 'utf8');
   const options = { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 } };
+  const ipAccess = ts.transpileModule(await readFile(new URL('../src/ip-access.ts', import.meta.url), 'utf8'), options).outputText;
+  const ipAccessUrl = `data:text/javascript;base64,${Buffer.from(ipAccess).toString('base64')}#${Math.random()}`;
   const rateLimit = ts.transpileModule(await readFile(new URL('../src/rate-limit.ts', import.meta.url), 'utf8'), options).outputText;
   const rateLimitUrl = `data:text/javascript;base64,${Buffer.from(rateLimit).toString('base64')}#${Math.random()}`;
   const region = ts.transpileModule(await readFile(new URL('../src/region.ts', import.meta.url), 'utf8'), options).outputText
-    .replace("'./rate-limit'", JSON.stringify(rateLimitUrl));
+    .replace("'./rate-limit'", JSON.stringify(rateLimitUrl))
+    .replace("'./ip-access'", JSON.stringify(ipAccessUrl));
   const regionUrl = `data:text/javascript;base64,${Buffer.from(region).toString('base64')}#${Math.random()}`;
   const dataChanges = ts.transpileModule(await readFile(new URL('../src/dataChanges.ts', import.meta.url), 'utf8'), options).outputText;
   const dataChangesUrl = `data:text/javascript;base64,${Buffer.from(dataChanges).toString('base64')}#${Math.random()}`;
   const proof = ts.transpileModule(await readFile(new URL('../src/action-proof.ts', import.meta.url), 'utf8'), options).outputText;
   const proofUrl = `data:text/javascript;base64,${Buffer.from(proof).toString('base64')}#${Math.random()}`;
   const js = ts.transpileModule(source, options).outputText
+    .replace("'./ip-access'", JSON.stringify(ipAccessUrl))
     .replace("'./region'", JSON.stringify(regionUrl))
     .replace("'./rate-limit'", JSON.stringify(rateLimitUrl))
     .replace("'./dataChanges'", JSON.stringify(dataChangesUrl))
     .replace("'./action-proof'", JSON.stringify(proofUrl));
   const broker = await import(proofUrl);
   return { ...await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}#${Math.random()}`),
+    ...await import(ipAccessUrl),
     ...await import(rateLimitUrl), registerActionProofDialog: broker.registerActionProofDialog };
 }
 const response = (body, status = 200, token) => new Response(JSON.stringify(body), {
@@ -249,6 +254,20 @@ test('rate-limited refresh is reported before sending the private request', asyn
   const { api, getRateLimit } = await client();
   await assert.rejects(api('/me'), error => error.status === 429 && error.retryAfter === 5);
   assert.equal(calls, 1); assert.equal(getRateLimit().path, '/auth/refresh');
+});
+
+test('IP ban on refresh or a mutation publishes only safe screen metadata and never retries the blocked request', async t => {
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    calls.push(url);
+    return response({ code: 'IP_BANNED', expires_at: '2027-01-01T00:00:00Z', reason: 'PRIVATE_REASON' }, 403);
+  });
+  const { api, post, currentIpBlock } = await client();
+  await assert.rejects(post('/orders', { idempotency: 'same' }), error => error.status === 403 && error.code === 'IP_BANNED');
+  assert.deepEqual(calls, ['/api/auth/refresh']);
+  assert.deepEqual(currentIpBlock(), { expires_at: '2027-01-01T00:00:00Z' });
+  await assert.rejects(api('/products'), error => error.code === 'IP_BANNED');
+  assert.deepEqual(calls, ['/api/auth/refresh', '/api/products']);
 });
 
 test('Retry-After supports HTTP dates, preserves business codes and uses the longer valid wait', async t => {

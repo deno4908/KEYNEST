@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import {
   Activity,
+  Ban,
   Check,
   CheckCircle2,
   ChevronLeft,
@@ -20,6 +21,8 @@ import {
 import { api, date, post } from "./api";
 import { useStore } from "./App";
 import "./security-center.css";
+import { IpBanControls } from "./IpBanControls";
+import type { IpBan, IpAccessStatus } from "./IpBanControls";
 
 type Settings = {
   password_expiry_enabled: boolean;
@@ -30,6 +33,7 @@ type Settings = {
   ids_email_cooldown_minutes: number;
 };
 type Incident = {
+  ban?: IpBan | null;
   id: string;
   ip: string;
   status: string;
@@ -42,6 +46,7 @@ type Incident = {
   window_started: string;
 };
 type Dashboard = {
+  ip_access?: IpAccessStatus;
   settings: Settings;
   incidents: Incident[];
   total: number;
@@ -171,6 +176,7 @@ function NumberField({
 }
 
 export function AdminSecurity() {
+  const [banTarget, setBanTarget] = useState<string | null>(null);
   const { notify } = useStore();
   const [data, setData] = useState<Dashboard | null>(null),
     [error, setError] = useState("");
@@ -445,6 +451,12 @@ export function AdminSecurity() {
                   </div>
                 </div>
               )}
+              <IpBanControls
+                access={data.ip_access}
+                target={banTarget}
+                onTargetHandled={() => setBanTarget(null)}
+                onChanged={() => setRefresh((value) => value + 1)}
+              />
               <section
                 className="security-card"
                 aria-labelledby="security-incidents-title"
@@ -509,6 +521,12 @@ export function AdminSecurity() {
                                   <i />
                                   {states[item.status]}
                                 </span>
+                                {item.ban && (
+                                  <span className="security-banned-badge">
+                                    <Ban size={11} />
+                                    Đang chặn
+                                  </span>
+                                )}
                               </td>
                               <td
                                 className="security-score-cell"
@@ -574,6 +592,24 @@ export function AdminSecurity() {
                               </td>
                               <td className="security-action-cell">
                                 <button
+                                  type="button"
+                                  className="security-review security-ban-trigger"
+                                  disabled={
+                                    !data.ip_access?.ready ||
+                                    !!item.ban ||
+                                    item.ip === data.ip_access?.current_ip
+                                  }
+                                  title={
+                                    item.ip === data.ip_access?.current_ip
+                                      ? "Không thể chặn IP đang dùng để quản trị"
+                                      : undefined
+                                  }
+                                  onClick={() => setBanTarget(item.ip)}
+                                >
+                                  <Ban size={14} />
+                                  {item.ban ? "Đang chặn" : "Chặn IP"}
+                                </button>
+                                <button
                                   className="security-review"
                                   disabled={
                                     !!reviewing || item.status === "reviewed"
@@ -633,7 +669,8 @@ export function AdminSecurity() {
                 )}
                 <div className="security-card-note">
                   <Info size={14} />
-                  IDS hỗ trợ phát hiện và cảnh báo. Hệ thống không tự khóa IP.
+                  IDS hỗ trợ phát hiện và cảnh báo. Admin có thể chặn IP thủ
+                  công; hệ thống không tự chặn theo điểm.
                 </div>
               </section>
               <section

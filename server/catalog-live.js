@@ -2,12 +2,14 @@ import { ipKeyGenerator } from 'express-rate-limit';
 
 // One public catalog feed per Node process, shared by all connected browsers.
 export function createCatalogLive(load, { intervalMs = 10000, heartbeatMs = 15000, version, revalidateMs = 300000,
+  isAllowed = () => true,
   maxClients = 200, maxPerIp = 8, maxAgeMs = 300000 } = {}) {
   const clients = new Set();
   const addresses = new Map(), cleanups = new Map();
   let snapshot = "", timer, heartbeat, running, pending = false, revision, loadedAt = 0, checkedAt = 0;
   const send = (client, message) => {
     if (client.destroyed || client.writableEnded) return;
+    if (!isAllowed(client.req?.ip || client.req?.socket?.remoteAddress)) return client.end();
     if (client.writableLength > 1024 * 1024) return client.destroy();
     client.write(message);
   };

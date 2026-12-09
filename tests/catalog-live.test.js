@@ -4,6 +4,19 @@ import express from 'express';
 import { EventEmitter } from 'node:events';
 import { createCatalogLive } from '../server/catalog-live.js';
 
+test('an existing public stream closes before delivering another snapshot after an IP ban', async () => {
+  let allowed = true, ended = 0, revision = 1;
+  const live = createCatalogLive(async () => [{ id: 'public', revision }], { isAllowed: () => allowed });
+  const res = new EventEmitter(); const messages = [];
+  Object.assign(res, { req: { ip: '192.0.2.44' }, set() {}, flushHeaders() {}, write(value) { messages.push(value); }, end() { ended++; res.writableEnded = true; res.emit('close'); } });
+  live.subscribe({ method: 'GET', ip: '192.0.2.44' }, res);
+  await live.refresh(); messages.length = 0; allowed = false; revision++;
+  await live.refresh();
+  assert.equal(messages.length, 0);
+  assert.equal(ended, 1);
+  live.close();
+});
+
 test('catalog SSE sends initial data, changed snapshots and errors without overlapping shared loads', async () => {
   let rows = [{ id: 'public-product', variants: [{ id: 'variant', stock: 1 }] }];
   let fail = false, active = 0, maximum = 0;
