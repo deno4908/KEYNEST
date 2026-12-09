@@ -13,7 +13,7 @@ export function RegistrationVerification({ pending, captcha, back, close }: {
 }) {
   const { setUser } = useStore();
   const [challenge, setChallenge] = useState(pending.challenge || ''), [code, setCode] = useState('');
-  const [busy, setBusy] = useState(''), [error, setError] = useState(pending.sent === false ? pending.message || 'Chưa gửi được mã. Vui lòng gửi lại.' : ''), [success, setSuccess] = useState(false);
+  const [busy, setBusy] = useState(''), [error, setError] = useState(pending.sent === false ? pending.message || 'Chưa gửi được mã. Vui lòng gửi lại.' : '');
   const [token, setToken] = useState(''), [captchaVersion, setCaptchaVersion] = useState(0);
   const [until, setUntil] = useState(pending.challenge ? Date.now() + 60000 : 0), [now, setNow] = useState(Date.now());
   useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 1000); return () => window.clearInterval(timer); }, []);
@@ -31,18 +31,15 @@ export function RegistrationVerification({ pending, captcha, back, close }: {
         if (!result.sent) setError(result.message || 'Chưa gửi được email. Vui lòng thử lại.');
       } else {
         const result = await post<{ user: User }>('/auth/registration/verify', { challenge, code }, headers);
-        setSuccess(true);
-        await new Promise(resolve => window.setTimeout(resolve, 900));
         setUser(result.user); close(); showEmailWelcome(true);
       }
     } catch (error) { setError((error as Error).message); }
     finally { setBusy(''); setToken(''); setCaptchaVersion(n => n + 1); }
   }
-  return <VerificationCard className="registration-verification" purpose="registration" kind="email" title={success ? 'Email đã được xác minh' : 'Xác minh email'}
-    description={success ? 'Tài khoản của bạn đã sẵn sàng.' : <>{challenge ? 'Nhập mã xác nhận đã gửi đến' : 'Gửi mã xác nhận đến'}<strong className="registration-email"><Mail size={16} aria-hidden="true" /><span title={pending.email}>{pending.email}</span></strong></>}
-    stage={success ? 'success' : busy === 'verifying' ? 'verifying' : busy === 'sending' ? 'sending' : challenge ? 'sent' : 'ready'}
-    footer={<button type="button" disabled={!!busy || success} onClick={back}><ArrowLeft size={14} aria-hidden="true" />Quay lại đăng nhập</button>}>
-    {!success && <>
+  return <VerificationCard className="registration-verification" purpose="registration" kind="email" title="Xác minh email"
+    description={<>{challenge ? 'Nhập mã xác nhận đã gửi đến' : 'Gửi mã xác nhận đến'}<strong className="registration-email"><Mail size={16} aria-hidden="true" /><span title={pending.email}>{pending.email}</span></strong></>}
+    stage={busy === 'verifying' ? 'verifying' : busy === 'sending' ? 'sending' : challenge ? 'sent' : 'ready'}
+    footer={<button type="button" disabled={!!busy} onClick={back}><ArrowLeft size={14} aria-hidden="true" />Quay lại đăng nhập</button>}>
       <form className="mfa-login-form" onSubmit={e => { e.preventDefault(); void submit(); }}>
         {challenge && <><label htmlFor="registration-code">Mã xác nhận trong email</label>
           <VerificationCodeInput id="registration-code" autoFocus={window.matchMedia('(min-width: 761px)').matches} autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6,10}" minLength={6} maxLength={10} placeholder="Nhập mã xác nhận" required disabled={!!busy} aria-invalid={!!error} aria-describedby={`registration-code-help${error ? ' registration-code-error' : ''}`} value={code} onChange={e => { setCode(e.target.value.replace(/\D/g, '')); setError(''); }} />
@@ -58,6 +55,5 @@ export function RegistrationVerification({ pending, captcha, back, close }: {
           {busy === 'sending' ? <><LoaderCircle className="verification-spinner" size={16} />Đang gửi mã…</> : <>Gửi mã xác nhận<ArrowRight size={16} /></>}
         </button>}
       </form>
-    </>}
   </VerificationCard>;
 }

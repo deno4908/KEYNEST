@@ -47,13 +47,19 @@ test('registration waits for the email OTP, rejects a wrong code and completes o
   await page.getByLabel('Mã xác nhận trong email').fill('000000');
   await page.getByRole('button', { name: 'Xác minh và tiếp tục' }).click();
   await expect(page.getByRole('alert')).toContainText('không đúng');
+  // A successful verification must open the welcome immediately, even with
+  // timers paused; no intermediate success screen or artificial delay.
+  await page.clock.install();
+  await page.clock.pauseAt(new Date());
   await page.getByLabel('Mã xác nhận trong email').fill('123456');
   await page.getByRole('button', { name: 'Xác minh và tiếp tục' }).click();
-  await expect(page.getByRole('heading', { name: 'Email đã được xác minh' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Tài khoản của Verified User' })).toBeVisible();
   const welcome = page.getByRole('dialog', { name: 'Đăng ký thành công', exact: true });
   await expect(welcome).toBeVisible();
+  await expect(page.locator('.registration-verification')).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Email đã được xác minh' })).toHaveCount(0);
   await expect(welcome).toContainText('Verified User');
+  await page.clock.resume();
   await welcome.getByRole('button', { name: /Tiếp tục vào cửa hàng/ }).click();
   await expect(welcome).toHaveCount(0);
   await page.reload();
