@@ -48,7 +48,8 @@ export function Home() {
       .then(setPromotions)
       .catch(() => {});
   }, []);
-  const selected = products
+  const featured = products.filter((p) => p.featured);
+  const selected = featured
     .filter((p) => category === "all" || p.category === category)
     .slice(0, 6);
   const cheap = products
@@ -254,7 +255,7 @@ export function Home() {
             >
               {categories[c]}
               <span>
-                {products.filter((p) => c === "all" || p.category === c).length}
+                {featured.filter((p) => c === "all" || p.category === c).length}
               </span>
             </button>
           ))}
@@ -265,7 +266,7 @@ export function Home() {
           ))}
         </div>
         {!selected.length && (
-          <p className="muted">Danh mục đang cập nhật sản phẩm.</p>
+          <p className="muted">Chưa có sản phẩm nổi bật trong danh mục này.</p>
         )}
       </section>
       <section className="home-section budget-section">

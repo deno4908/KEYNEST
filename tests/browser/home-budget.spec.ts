@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 
 test("home budget products and catalog link follow the selected category", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('kn-academic-notice-dismissed-v1', '1'));
   const products = [
     ...Array.from({ length: 7 }, (_, i) => ({ category: "game", price: 100000 + i, slug: `game-${i}` })),
     { category: "mmo", price: 50000, slug: "proxy-budget" },
