@@ -17,12 +17,13 @@ import {
   Settings2,
   ShieldAlert,
   ShieldCheck,
+  UnlockKeyhole,
 } from "lucide-react";
 import { api, date, post } from "./api";
 import { useStore } from "./App";
 import "./security-center.css";
 import { IpBanControls } from "./IpBanControls";
-import type { IpBan, IpAccessStatus } from "./IpBanControls";
+import type { IpBan, IpAccessStatus, IpBanAction } from "./IpBanControls";
 
 type Settings = {
   password_expiry_enabled: boolean;
@@ -176,7 +177,7 @@ function NumberField({
 }
 
 export function AdminSecurity() {
-  const [banTarget, setBanTarget] = useState<string | null>(null);
+  const [banTarget, setBanTarget] = useState<IpBanAction | null>(null);
   const { notify } = useStore();
   const [data, setData] = useState<Dashboard | null>(null),
     [error, setError] = useState("");
@@ -455,7 +456,10 @@ export function AdminSecurity() {
                 access={data.ip_access}
                 target={banTarget}
                 onTargetHandled={() => setBanTarget(null)}
-                onChanged={() => setRefresh((value) => value + 1)}
+                onChanged={(kind) => {
+                  setRefresh((value) => value + 1);
+                  notify(kind === "ban" ? "Đã chặn IP." : "Đã bỏ chặn IP.");
+                }}
               />
               <section
                 className="security-card"
@@ -507,32 +511,60 @@ export function AdminSecurity() {
                             <th>Điểm IDS</th>
                             <th>Dấu hiệu ghi nhận</th>
                             <th>Gần nhất</th>
-                            <th>
-                              <span className="security-sr-only">Thao tác</span>
-                            </th>
+                            <th>Thao tác</th>
                           </tr>
                         </thead>
                         <tbody>
                           {data.incidents.map((item) => (
-                            <tr key={item.id}>
+                            <tr
+                              key={item.id}
+                              className={
+                                item.ban
+                                  ? "security-incident is-banned"
+                                  : "security-incident"
+                              }
+                            >
                               <td className="security-ip-cell">
-                                <code>{item.ip}</code>
-                                <span className={`ids-state ${item.status}`}>
-                                  <i />
-                                  {states[item.status]}
-                                </span>
-                                {item.ban && (
-                                  <span className="security-banned-badge">
-                                    <Ban size={11} />
-                                    Đang chặn
+                                <code className="security-ip-address">
+                                  {item.ip.split(/(:)/).map((part, index) => (
+                                    <span key={index}>
+                                      {part}
+                                      {part === ":" && <wbr />}
+                                    </span>
+                                  ))}
+                                </code>
+                                <div className="security-ip-meta">
+                                  <span className="security-ip-family">
+                                    {item.ip.includes(":") ? "IPv6" : "IPv4"}
                                   </span>
+                                  {item.ban ? (
+                                    <span className="security-banned-badge">
+                                      <Ban size={11} />
+                                      Đang chặn
+                                    </span>
+                                  ) : (
+                                    <span
+                                      className={`ids-state ${item.status}`}
+                                    >
+                                      <i />
+                                      {states[item.status]}
+                                    </span>
+                                  )}
+                                </div>
+                                {item.ban && (
+                                  <small className="security-ip-ban-expiry">
+                                    <Clock3 size={11} />
+                                    {item.ban.expires_at
+                                      ? `Đến ${date(item.ban.expires_at)}`
+                                      : "Đến khi bỏ chặn"}
+                                  </small>
                                 )}
                               </td>
                               <td
                                 className="security-score-cell"
                                 data-label="Điểm IDS"
                               >
-                                <div>
+                                <div className="security-score-content">
                                   <strong
                                     className={
                                       item.score >= data.settings.ids_threshold
@@ -556,7 +588,10 @@ export function AdminSecurity() {
                                       }}
                                     />
                                   </div>
-                                  <small>{item.event_count} sự kiện</small>
+                                  <small>
+                                    {item.event_count.toLocaleString("vi-VN")}{" "}
+                                    sự kiện
+                                  </small>
                                 </div>
                               </td>
                               <td
@@ -564,13 +599,14 @@ export function AdminSecurity() {
                                 data-label="Dấu hiệu"
                               >
                                 <div className="security-signals">
-                                  {Object.entries(item.signals).map(
-                                    ([kind, count]) => (
+                                  {Object.entries(item.signals)
+                                    .sort((a, b) => b[1] - a[1])
+                                    .map(([kind, count]) => (
                                       <span key={kind}>
-                                        {signals[kind] || kind}: {count}
+                                        {signals[kind] || kind}:{" "}
+                                        <b>{count.toLocaleString("vi-VN")}</b>
                                       </span>
-                                    ),
-                                  )}
+                                    ))}
                                 </div>
                                 {!!item.rule_ids.length && (
                                   <small className="security-rule-ids">
@@ -583,46 +619,60 @@ export function AdminSecurity() {
                                 data-label="Gần nhất"
                               >
                                 <time dateTime={item.last_seen}>
+                                  <Clock3 size={12} />
                                   {date(item.last_seen)}
                                 </time>
                                 <small title={date(item.window_started)}>
-                                  Trong cửa sổ{" "}
+                                  Cửa sổ theo dõi{" "}
                                   {data.settings.ids_window_seconds / 60} phút
                                 </small>
                               </td>
                               <td className="security-action-cell">
-                                <button
-                                  type="button"
-                                  className="security-review security-ban-trigger"
-                                  disabled={
-                                    !data.ip_access?.ready ||
-                                    !!item.ban ||
-                                    item.ip === data.ip_access?.current_ip
-                                  }
-                                  title={
-                                    item.ip === data.ip_access?.current_ip
-                                      ? "Không thể chặn IP đang dùng để quản trị"
-                                      : undefined
-                                  }
-                                  onClick={() => setBanTarget(item.ip)}
-                                >
-                                  <Ban size={14} />
-                                  {item.ban ? "Đang chặn" : "Chặn IP"}
-                                </button>
-                                <button
-                                  className="security-review"
-                                  disabled={
-                                    !!reviewing || item.status === "reviewed"
-                                  }
-                                  onClick={() => void review(item.id)}
-                                >
-                                  <Check size={14} />
-                                  {reviewing === item.id
-                                    ? "Đang lưu…"
-                                    : item.status === "reviewed"
-                                      ? "Đã xem"
-                                      : "Đã kiểm tra"}
-                                </button>
+                                <div className="security-row-actions">
+                                  <button
+                                    type="button"
+                                    className={`security-review ${item.ban ? "security-unban-trigger" : "security-ban-trigger"}`}
+                                    disabled={
+                                      !data.ip_access?.ready ||
+                                      (!item.ban &&
+                                        item.ip === data.ip_access?.current_ip)
+                                    }
+                                    title={
+                                      !item.ban &&
+                                      item.ip === data.ip_access?.current_ip
+                                        ? "Không thể chặn IP đang dùng để quản trị"
+                                        : undefined
+                                    }
+                                    onClick={() =>
+                                      setBanTarget(
+                                        item.ban
+                                          ? { kind: "unban", ban: item.ban }
+                                          : { kind: "ban", ip: item.ip },
+                                      )
+                                    }
+                                  >
+                                    {item.ban ? (
+                                      <UnlockKeyhole size={14} />
+                                    ) : (
+                                      <Ban size={14} />
+                                    )}
+                                    {item.ban ? "Bỏ chặn" : "Chặn IP"}
+                                  </button>
+                                  <button
+                                    className="security-review"
+                                    disabled={
+                                      !!reviewing || item.status === "reviewed"
+                                    }
+                                    onClick={() => void review(item.id)}
+                                  >
+                                    <Check size={14} />
+                                    {reviewing === item.id
+                                      ? "Đang lưu…"
+                                      : item.status === "reviewed"
+                                        ? "Đã xem"
+                                        : "Đã kiểm tra"}
+                                  </button>
+                                </div>
                               </td>
                             </tr>
                           ))}

@@ -28,7 +28,8 @@ export type IpAccessStatus = {
   active_count: number;
 };
 type List = IpAccessStatus & { bans: IpBan[]; page: number; total: number };
-type Dialog = { kind: "ban"; ip: string } | { kind: "unban"; ban: IpBan };
+export type IpBanAction =
+  { kind: "ban"; ip: string } | { kind: "unban"; ban: IpBan };
 
 export function IpBanControls({
   access,
@@ -37,16 +38,16 @@ export function IpBanControls({
   onChanged,
 }: {
   access?: IpAccessStatus;
-  target: string | null;
+  target: IpBanAction | null;
   onTargetHandled: () => void;
-  onChanged: () => void;
+  onChanged: (kind: IpBanAction["kind"]) => void;
 }) {
-  const [expanded, setExpanded] = useState(false),
+  const [expanded, setExpanded] = useState(() => !!access?.active_count),
     [rows, setRows] = useState<List | null>(null);
   const [page, setPage] = useState(1),
     [revision, setRevision] = useState(0),
     [listError, setListError] = useState("");
-  const [dialog, setDialog] = useState<Dialog | null>(null),
+  const [dialog, setDialog] = useState<IpBanAction | null>(null),
     [ip, setIp] = useState(""),
     [reason, setReason] = useState(""),
     [duration, setDuration] = useState("60");
@@ -54,7 +55,7 @@ export function IpBanControls({
     [error, setError] = useState("");
   const busy = useRef(false),
     dialogRef = useRef<HTMLDialogElement>(null);
-  function open(value: Dialog) {
+  function open(value: IpBanAction) {
     setIp(value.kind === "ban" ? value.ip : value.ban.ip);
     setReason("");
     setDuration("60");
@@ -63,7 +64,7 @@ export function IpBanControls({
   }
   useEffect(() => {
     if (target !== null) {
-      open({ kind: "ban", ip: target });
+      open(target);
       onTargetHandled();
     }
   }, [target, onTargetHandled]);
@@ -132,7 +133,7 @@ export function IpBanControls({
       setExpanded(true);
       setPage(1);
       setRevision((value) => value + 1);
-      onChanged();
+      onChanged(dialog.kind);
     } catch (error) {
       setError((error as Error).message);
     } finally {

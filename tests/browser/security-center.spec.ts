@@ -141,11 +141,17 @@ test("admin manually bans and unbans IPs with confirmation, private reason, self
     path: ".data/security-changes/ip-ban-admin-desktop.png",
     animations: "disabled",
   });
-  await security.getByRole("button", { name: "Bỏ chặn", exact: true }).click();
+  await security
+    .getByRole("table")
+    .getByRole("button", { name: "Bỏ chặn", exact: true })
+    .click();
   const unban = page.getByRole("dialog", { name: "Cho phép truy cập lại" });
   await unban.getByRole("button", { name: "Hủy", exact: true }).click();
   expect(deletes).toBe(0);
-  await security.getByRole("button", { name: "Bỏ chặn", exact: true }).click();
+  await security
+    .getByRole("table")
+    .getByRole("button", { name: "Bỏ chặn", exact: true })
+    .click();
   await unban.getByRole("button", { name: "Xác nhận bỏ chặn" }).click();
   await expect(unban.getByRole("alert")).toContainText("Chưa cập nhật");
   await unban.getByRole("button", { name: "Xác nhận bỏ chặn" }).click();
@@ -162,6 +168,157 @@ test("admin manually bans and unbans IPs with confirmation, private reason, self
   await expect(modal.getByRole("alert")).toContainText("IP bạn đang dùng");
   await page.keyboard.press("Escape");
   await expect(modal).toHaveCount(0);
+});
+
+test("an existing banned IPv6 row has a visible unban action even with the ban list collapsed and stays readable across sizes", async ({
+  page,
+}) => {
+  await fixture(page, true);
+  let blocked = true,
+    deletes = 0;
+  const now = new Date().toISOString();
+  const ban = {
+    id: "11111111-1111-4111-8111-111111111111",
+    ip: "2001:db8:2e40:2f07:b962:9f84:c922:3fb5",
+    reason: "Dò đường dẫn nhạy cảm liên tục.",
+    expires_at: null,
+    created_at: now,
+  };
+  const access = () => ({
+    ready: true,
+    unavailable: false,
+    current_ip: "2001:db8::10",
+    active_count: blocked ? 1 : 0,
+  });
+  const base = {
+    first_seen: now,
+    last_seen: now,
+    window_started: now,
+    rule_ids: [],
+    ban: null,
+  };
+  await page.route("**/api/admin/security?*", (route) =>
+    route.fulfill({
+      json: {
+        settings: {
+          password_expiry_enabled: true,
+          password_max_age_days: 1,
+          ids_email_enabled: true,
+          ids_threshold: 20,
+          ids_window_seconds: 300,
+          ids_email_cooldown_minutes: 60,
+        },
+        incidents: [
+          {
+            ...base,
+            id: "banned-row",
+            ip: ban.ip,
+            score: 6,
+            event_count: 1,
+            signals: { waf_match: 1 },
+            rule_ids: [930120, 932160, 949110],
+            status: "watching",
+            ban: blocked ? ban : null,
+          },
+          {
+            ...base,
+            id: "watching-row",
+            ip: "192.0.2.44",
+            score: 2,
+            event_count: 2,
+            signals: { rate_limit: 2 },
+            status: "watching",
+          },
+          {
+            ...base,
+            id: "open-row",
+            ip: "2001:db8:1111:2222:3333:4444:5555:6666",
+            score: 28,
+            event_count: 7,
+            signals: { permission_denied: 4, auth_failure: 3 },
+            status: "open",
+          },
+        ],
+        total: 3,
+        page: 1,
+        demo: false,
+        mail_configured: true,
+        alerts: [],
+        events: [],
+        ip_access: access(),
+        collector: {
+          pending: 0,
+          dropped: 0,
+          last_flush: now,
+          unavailable: false,
+          waf_connected: true,
+          socket_enabled: true,
+        },
+      },
+    }),
+  );
+  await page.route("**/api/admin/security/ip-bans**", async (route) => {
+    if (route.request().method() === "DELETE") {
+      deletes++;
+      blocked = false;
+      return route.fulfill({ json: { ok: true } });
+    }
+    return route.fulfill({
+      json: {
+        ...access(),
+        bans: blocked ? [ban] : [],
+        total: blocked ? 1 : 0,
+        page: 1,
+      },
+    });
+  });
+  await page.goto("/admin?tab=security");
+  const security = page.locator(".security-center");
+  await security.getByRole("button", { name: "Thu gọn", exact: true }).click();
+  const row = security.getByRole("row").filter({ hasText: ban.ip });
+  await expect(row.locator(".security-banned-badge")).toHaveText("Đang chặn");
+  await expect(
+    row.getByRole("button", { name: "Bỏ chặn", exact: true }),
+  ).toBeEnabled();
+  await expect(
+    row.getByRole("button", { name: "Đang chặn", exact: true }),
+  ).toHaveCount(0);
+  await expect(row.locator(".security-ip-ban-expiry")).toContainText(
+    "Đến khi bỏ chặn",
+  );
+  for (const width of [320, 390, 768, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+    const ip = await row.locator("code").boundingBox(),
+      container = await row.boundingBox();
+    expect(
+      ip &&
+        container &&
+        ip.x >= container.x &&
+        ip.x + ip.width <= container.x + container.width,
+    ).toBeTruthy();
+    if ([390, 1440].includes(width))
+      await security
+        .locator(".security-table-wrap")
+        .screenshot({
+          path: `.data/security-changes/ids-rows-${width}.png`,
+          animations: "disabled",
+        });
+  }
+  await row.getByRole("button", { name: "Bỏ chặn", exact: true }).click();
+  const modal = page.getByRole("dialog", { name: "Cho phép truy cập lại" });
+  await expect(modal.getByText(ban.ip, { exact: true })).toBeVisible();
+  await modal.getByRole("button", { name: "Xác nhận bỏ chặn" }).click();
+  await expect(modal).toHaveCount(0);
+  await expect(
+    row.getByRole("button", { name: "Chặn IP", exact: true }),
+  ).toBeEnabled();
+  await expect(row.locator(".security-banned-badge")).toHaveCount(0);
+  expect(deletes).toBe(1);
 });
 
 test("ban responses replace the active app and dialogs with a private accessible blocked screen; origin HTML works without JS", async ({
