@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { captchaConfig } from './captcha.js';
 import { tingeeReady } from './tingee.js';
 export const config = {
+  studio: { enabled: process.env.STUDIO_GATE_ENABLED === 'true', origin: 'https://db.keynest.store' },
   receipts: {
     enabled: process.env.ORDER_RECEIPTS_ENABLED === 'true',
     apiKey: process.env.BREVO_API_KEY || '',
@@ -25,6 +26,7 @@ export const config = {
   mode: process.env.APP_MODE || "demo",
   production: process.env.NODE_ENV === "production",
   port: Number(process.env.PORT || 3001),
+  host: process.env.BIND_HOST || '127.0.0.1',
   origin: process.env.APP_ORIGIN || "http://127.0.0.1:5173",
   url: process.env.SUPABASE_URL,
   anon: process.env.SUPABASE_ANON_KEY,

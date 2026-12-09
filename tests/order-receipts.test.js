@@ -112,7 +112,7 @@ test("disabled receipts never claim or send queued jobs", async () => {
   await worker.tick();
 });
 
-test('empty receipt queue is checked at most once per minute and database failures also back off', async () => {
+test('idle receipt polling resumes within five seconds but database failures back off for a minute', async () => {
   let now = 0, claims = 0, fail = false;
   const worker = createReceiptWorker({
     store: {
@@ -121,15 +121,15 @@ test('empty receipt queue is checked at most once per minute and database failur
     },
     config, monotonicNow: () => now, logger: { error() {} },
   });
-  for (now = 0; now < 60000; now += 15000) await worker.tick();
+  for (now = 0; now < 5000; now += 1000) await worker.tick();
   assert.equal(claims, 1);
   fail = true;
   await worker.tick();
   assert.equal(claims, 2);
-  now += 15000;
+  now += 5000;
   await worker.tick();
   assert.equal(claims, 2);
-  now = 120000;
+  now = 65000;
   fail = false;
   await worker.tick();
   assert.equal(claims, 3);

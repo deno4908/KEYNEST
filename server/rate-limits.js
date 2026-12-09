@@ -56,6 +56,7 @@ export function createApiLimits({ consume = createMemoryTokenBucket() } = {}) {
   const general = limiter(60, minute / 2, 'general');
   const webhooks = limiter(6000, minute, 'webhooks');
   const session = limiter(60, minute, 'session-control');
+  const studio = limiter(600, minute, 'studio-gate');
   const login = limiter(20, 15 * minute, 'auth-login');
   const register = limiter(5, 15 * minute, 'auth-register');
   const forgot = limiter(5, 15 * minute, 'auth-forgot');
@@ -74,6 +75,7 @@ export function createApiLimits({ consume = createMemoryTokenBucket() } = {}) {
     // Mount before JSON/cookie parsing and any Supabase/auth/provider calls.
     early(req, res, next) {
       const path = pathOf(req);
+      if (['GET', 'HEAD'].includes(req.method) && path === '/studio-gate/check') return studio(req, res, next);
       if (req.method === 'POST' && webhook(path)) return webhooks(req, res, next);
       if (sessionControl(req.method, path)) return session(req, res, next);
       general(req, res, error => {

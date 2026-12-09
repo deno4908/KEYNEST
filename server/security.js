@@ -32,11 +32,14 @@ export function encrypt(value, key) {
   ].join(":");
 }
 export function decrypt(value, key) {
+  if (typeof value !== 'string' || !/^[a-f0-9]{24}:(?:[a-f0-9]{2})*:[a-f0-9]{32}$/i.test(value))
+    throw new Error('Invalid encrypted value');
   const [iv, text, tag] = value.split(":");
   const d = createDecipheriv(
     "aes-256-gcm",
     Buffer.from(key, "hex"),
     Buffer.from(iv, "hex"),
+    { authTagLength: 16 },
   );
   d.setAuthTag(Buffer.from(tag, "hex"));
   return d.update(text, "hex", "utf8") + d.final("utf8");

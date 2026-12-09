@@ -22,7 +22,7 @@ export function createSecurityEmailWorker({ store, config, fetcher = fetch, logg
     try {
       for (let n = 0; n < 4; n++) {
         const job = (await store.query(store.client.rpc('claim_security_alert_email')))?.[0];
-        if (!job) { nextCheck = monotonicNow() + 60000; break; }
+        if (!job) { nextCheck = monotonicNow() + 5000; break; }
         let sent = false, error = '';
         try {
           if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(job.payload.email || '')) throw new Error();

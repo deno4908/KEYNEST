@@ -51,6 +51,8 @@ test('every registered admin endpoint rejects anonymous and customer access', as
     }
   }
   collect(app.router.stack);
+  for (const [method,path] of [['GET','/api/admin/studio'],['POST','/api/admin/studio/access']])
+    routes.set(`${method} ${path}`, { method, path });
   assert.ok(routes.size >= 25, `Expected admin route coverage, found ${routes.size}`);
   const before = JSON.stringify(store.db);
   for (const { method, path } of routes.values()) {

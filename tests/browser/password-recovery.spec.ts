@@ -1,6 +1,9 @@
 import { test, expect } from '@playwright/test';
 import { createPasswordTransport } from '../../server/password-transport.js';
 const transport = createPasswordTransport('ab'.repeat(32));
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('kn-academic-notice-dismissed-v1', '1'));
+});
 
 test('confirmation must match and success opens the themed password animation', async ({ page }) => {
   let resets = 0;

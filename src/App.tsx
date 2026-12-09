@@ -102,6 +102,7 @@ const AccountPage = lazy(() => import('./Account').then(module => ({ default: mo
 const OrdersPage = lazy(() => import('./Orders').then(module => ({ default: module.OrdersPage })));
 const OrderDetailPage = lazy(() => import('./Orders').then(module => ({ default: module.OrderDetailPage })));
 const AdminVerification = lazy(() => import('./AdminVerification').then(module => ({ default: module.AdminVerification })));
+const StudioAccess = lazy(() => import('./StudioAccess').then(module => ({ default: module.StudioAccess })));
 
 type Context = {
   products: Product[];
@@ -483,7 +484,7 @@ export function App() {
         setUser,
       }}
     >
-      <NotificationProvider key={user?.id || 'guest'} userId={user?.password_expired ? undefined : user?.id}>
+      <NotificationProvider userId={user?.password_expired ? undefined : user?.id}>
       <div className="app-shell">
         <div className="topline">
           <div className="container">
@@ -663,6 +664,7 @@ export function App() {
                   </Protected>
                 }
               />
+              <Route path="/admin/studio" element={<Protected admin><StudioAccess /></Protected>} />
               <Route
                 path="*"
                 element={

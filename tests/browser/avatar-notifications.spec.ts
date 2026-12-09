@@ -1,5 +1,9 @@
 import { test, expect } from "@playwright/test";
 
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('kn-academic-notice-dismissed-v1', '1'));
+});
+
 const snapshot = "2026-11-06T10:00:00.123456+00:00";
 const notice = {
   id: "campaign:fixture:user",

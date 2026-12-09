@@ -76,6 +76,39 @@ class BackupDecryptTest(unittest.TestCase):
         self.decrypt()
         self.assertTrue((self.args.output / "database.dump").is_file())
 
+    def selfhost_contents(self):
+        self.contents = {name: ('PRIVATE FIXTURE '+name).encode() for name in helper.SELFHOST_FILES - {'SHA256SUMS'}}
+        self.contents['databases/_supabase.dump'] = b'PRIVATE EXTRA DATABASE'
+        self.contents['manifest.json'] = json.dumps({'format': 2, 'purpose': 'keynest_selfhost_recovery', 'databases': ['postgres', '_supabase']}).encode()
+        self.contents['SHA256SUMS'] = ''.join(f'{hashlib.sha256(value).hexdigest()}  {name}\n' for name,value in self.contents.items()).encode()
+
+    def test_selfhost_v2_preserves_all_databases_storage_and_configuration(self):
+        self.selfhost_contents();self.backup();self.decrypt()
+        for name,value in self.contents.items():self.assertEqual((self.args.output/name).read_bytes(),value)
+        self.assertFalse((self.args.output/'web.env').exists())
+        self.assertFalse((self.args.output/'storage').exists())
+
+    def test_selfhost_v2_missing_database_hash_or_unsafe_extra_is_rejected(self):
+        self.selfhost_contents();del self.contents['databases/_supabase.dump'];self.backup()
+        with self.assertRaisesRegex(ValueError,'database list'):self.decrypt()
+        self.assert_no_plain_output()
+        self.selfhost_contents();self.contents['SHA256SUMS']=b'';self.backup()
+        with self.assertRaisesRegex(ValueError,'cover all'):self.decrypt()
+        self.assert_no_plain_output()
+        self.selfhost_contents();entry=tarfile.TarInfo('databases/../../outside.dump');self.backup(extra=entry)
+        with self.assertRaisesRegex(ValueError,'unsafe entry'):self.decrypt()
+        self.assert_no_plain_output()
+
+    def test_selfhost_v2_optionally_decrypts_nested_web_config_with_original_key(self):
+        self.selfhost_contents()
+        source=self.root/'web.env';source.write_text('FIXTURE_NOT_A_REAL_SECRET=1\n')
+        encrypted=self.root/'web.env.age'
+        subprocess.run([self.age,'-r',self.recipient,'-o',str(encrypted),str(source)],check=True)
+        self.contents['web.env.age']=encrypted.read_bytes()
+        self.contents['SHA256SUMS']=''.join(f'{hashlib.sha256(v).hexdigest()}  {k}\n' for k,v in self.contents.items() if k!='SHA256SUMS').encode()
+        self.args.decrypt_web_env=True;self.backup();self.decrypt()
+        self.assertEqual((self.args.output/'web.env').read_text(),source.read_text())
+
     def test_wrong_key_cleans_partial_plaintext(self):
         self.backup()
         wrong = self.root / "wrong.agekey"

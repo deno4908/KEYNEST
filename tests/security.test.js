@@ -21,6 +21,8 @@ test("AES-GCM protects delivery secrets and detects tampering", () => {
   segments[1] = (segments[1][0] === "a" ? "b" : "a") + segments[1].slice(1);
   assert.throws(() => decrypt(segments.join(":"), key));
   assert.throws(() => decrypt(a, randomBytes(32).toString("hex")));
+  for (const value of [a.slice(0, -1), a.slice(0, -2), a + 'ff', a.replace(':', 'f:')])
+    assert.throws(() => decrypt(value, key), 'malformed or truncated IV/tag must be rejected');
 });
 test("passwords use salted scrypt, never plaintext", () => {
   const a = hashPassword("MyPassword123!");

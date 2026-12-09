@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
+import { Link } from 'react-router-dom';
 import {
   Activity,
   Ban,
@@ -8,6 +9,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock3,
+  Database,
   Info,
   LockKeyhole,
   Mail,
@@ -320,6 +322,7 @@ export function AdminSecurity() {
         </button>
       </header>
       <div className="security-navigation">
+        <Link className="studio-back" to="/admin/studio"><Database size={15} /> Database Studio</Link>
         <nav aria-label="Chức năng bảo mật">
           <button
             type="button"

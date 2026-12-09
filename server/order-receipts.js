@@ -74,9 +74,9 @@ export function createReceiptWorker({
         const rows = await store.query(store.client.rpc("claim_order_receipt"));
         const job = rows?.[0];
         if (!job) {
-          // A receipt can wait up to one minute on an idle queue. Payment and
-          // delivery do not depend on sending this email.
-          nextCheckAt = monotonicNow() + 60000;
+          // Keep idle polling responsive; database failures use a separate,
+          // longer backoff below. Delivery never blocks a payment request.
+          nextCheckAt = monotonicNow() + 5000;
           break;
         }
         let sent = false,

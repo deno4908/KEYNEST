@@ -1,0 +1,98 @@
+KEYNEST — GIẢI MÃ BACKUP CLOUD / SELF-HOST BẰNG PYTHON
+
+Công cụ: scripts/decrypt-backup.py, Python 3.9+ và age.
+Tự nhận Cloud v1 và self-host v2. Chỉ giải mã ra thư mục mới, kiểm SHA-256 của
+bản mã (COMPLETE.json nếu có) và toàn bộ file bên trong. Không kết nối, nhập SQL,
+ghi đè dữ liệu hay khởi động lại database/web.
+
+1. LẤY KHÓA GIẢI MÃ GỐC
+
+Private key gốc được tạo ở VPS WEB 110.172.29.103 theo hướng dẫn thiết lập:
+  /root/keynest-backup-keys/recovery.agekey
+Supabase VPS 180.93.113.87 chỉ nhận public recipient age1..., không nhận private key.
+
+Trong PowerShell tại MMO_WEB, chạy helper tải private key về thư mục chỉ tài
+khoản Windows hiện tại có quyền đọc. Helper không in nội dung key, không tạo
+key mới, không chép key sang VPS Supabase, và từ chối ghi đè key local đã có:
+  powershell -NoProfile -ExecutionPolicy Bypass -File ".\.data\keynest-migration-20261209\get-backup-recovery-key.ps1"
+
+Kết quả: KEYNEST_ORIGINAL_RECOVERY_KEY_DOWNLOADED.
+File nằm tại:
+  C:\Users\The vinh\KEYNEST-Recovery-Private\recovery.agekey
+
+Nếu helper báo không tìm thấy, trên VPS WEB kiểm tra TÊN FILE, không đọc/in key:
+  test -s /root/keynest-backup-keys/recovery.agekey && echo ORIGINAL_KEY_PRESENT
+  find /root -maxdepth 4 -type f -name '*.agekey' -print
+Đối chiếu với bản gốc đã cất offline/USB/password manager. Public key age1...
+và private key AGE-SECRET-KEY-... là hai loại khác nhau. Không thể khôi phục
+private key từ public key. Key mới không mở được backup đã mã hóa bằng key cũ.
+Không gửi nội dung key vào chat, Git hoặc thư mục Drive chứa backup công khai.
+
+2. LẤY FILE BACKUP
+
+Trong Drive đang dùng, mở thư mục backup selfhost, chọn một lượt có COMPLETE.json.
+Tải CÙNG LƯỢT hai file: backup.tar.age và COMPLETE.json. Đặt vào thư mục riêng
+trên máy quản trị. Có thể chép bản mã local từ VPS Supabase; xem TÊN FILE bằng:
+  ls -lt /var/lib/keynest-selfhost-backup/archives/*.tar.age
+Các bản local được giữ 7 ngày. Không cần chuyển private key lên Supabase.
+
+3. GIẢI MÃ TRÊN WINDOWS (POWERSHELL TẠI MMO_WEB)
+
+Ví dụ đã tải backup.tar.age + COMPLETE.json vào thư mục KEYNEST-Recovery-Private:
+
+  $recoveryDirectory = Join-Path $env:USERPROFILE 'KEYNEST-Recovery-Private'
+  python .\scripts\decrypt-backup.py "$recoveryDirectory\backup.tar.age" --key "$recoveryDirectory\recovery.agekey" --output "$recoveryDirectory\opened-backup-1" --age-bin ".\.data\backup-test-tools\age\age\age.exe"
+
+age.exe ở đường dẫn trên hiện đã có trong bộ công cụ trên máy này. Nếu dùng máy
+khác, cài age từ dự án chính thức hoặc truyền đường dẫn age.exe qua --age-bin.
+Không có age: script dừng và thông báo công cụ thiếu; không giải mã dở dang.
+Thư mục output phải CHƯA tồn tại; dùng opened-backup-2 cho lần tiếp theo.
+
+Kết quả self-host v2:
+  database.dump                 DB postgres: Auth, dữ liệu ứng dụng, Storage metadata
+  databases/_supabase.dump       DB phụ, nếu có trong manifest
+  roles.sql                     Role không kèm mật khẩu
+  contents.list                 Danh sách nội dung dump chính
+  storage.tar.gz                Byte tệp Storage + metadata/xattrs GNU tar
+  configuration.tar.gz          Compose, cấu hình/khóa Supabase và metadata container
+  web.env.age                   Cấu hình WEB vẫn được mã hóa thêm một lớp
+  manifest.json, SHA256SUMS      Thông tin snapshot và checksum
+
+storage.tar.gz và configuration.tar.gz được giữ nguyên. Script không tự giải
+nén chúng lên đường dẫn hệ thống hoặc áp dụng owner/mode trong archive.
+Cấu hình bên trong có thông tin đăng nhập; giữ output trong thư mục private.
+
+4. XUẤT SQL ĐỂ XEM (TÙY CHỌN)
+
+Cần pg_restore PostgreSQL 17 hoặc phiên bản đọc được dump. Dùng --sql và đường
+dẫn thực tế, ví dụ nếu đã cài PostgreSQL 17 trên Windows:
+
+  python .\scripts\decrypt-backup.py "$recoveryDirectory\backup.tar.age" --key "$recoveryDirectory\recovery.agekey" --output "$recoveryDirectory\opened-backup-2" --age-bin ".\.data\backup-test-tools\age\age\age.exe" --sql --pg-restore "C:\Program Files\PostgreSQL\17\bin\pg_restore.exe"
+
+Tạo database-readable.sql và SQL của DB phụ trong databases/. Chỉ chạy
+pg_restore --file; không truyền --dbname và không kết nối DB production.
+File SQL chứa dữ liệu nhạy cảm. Không gửi nội dung file lên chat/repo.
+
+5. GIẢI MÃ THÊM CẤU HÌNH WEB (TÙY CHỌN)
+
+Thêm --decrypt-web-env vào lệnh để mở web.env.age bằng cùng private key và
+tạo file web.env. File này chứa khóa mã hóa inventory/cookie và các bí mật WEB.
+Không in nội dung, không tự ghi đè /opt/keynest/.env.
+Cấu hình WEB trong backup là bản chụp lúc cài backup, chưa tự cập nhật hàng ngày;
+manifest ghi web_configuration_captured_at_utc để kiểm tra ngày chụp.
+
+6. CHẠY TRÊN LINUX / VPS WEB (KHÔNG ĐƯA KEY LÊN SUPABASE)
+
+Nếu đã cài age và lưu script trong thư mục hiện tại:
+  umask 077
+  python3 decrypt-backup.py /root/backup.tar.age --key /root/keynest-backup-keys/recovery.agekey --output /root/opened-backup-1
+
+Nếu có COMPLETE.json cạnh backup, script tự kiểm. Nếu tên/đường dẫn marker
+khác, truyền --complete /đường/dẫn/COMPLETE.json. Không có marker thì thông báo
+bỏ qua checksum bản tải về; vẫn phải qua xác thực age và checksum file bên trong.
+
+Kiểm thử công cụ: đã dùng age thật với key/dữ liệu test, cả v1/v2, sai key,
+file hỏng, thiếu DB phụ, thiếu checksum, path traversal/link và thư mục đã tồn tại.
+Đây là kiểm thử giải mã; chưa thay cho bài restore đầy đủ vào DB cô lập.
+
+Nguồn age chính thức: https://github.com/FiloSottile/age

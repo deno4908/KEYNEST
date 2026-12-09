@@ -8,7 +8,7 @@ test.beforeEach(async ({ page }) => {
 const resetUrl = '/reset-password?recovery_id=00000000-0000-4000-8000-000000000001#token_hash=' + 'a'.repeat(56) + '&type=recovery';
 const user = { id: '00000000-0000-4000-8000-000000000002', name: 'Khách khôi phục', email: 'recovered@example.test', role: 'customer', balance: 0 };
 
-for (const action of ['continue', 'close'] as const) test(`reset success returns home and welcomes the verified account once (${action})`, async ({ page }) => {
+for (const action of ['continue', 'close', 'verified-before-continue'] as const) test(`reset success returns home and welcomes the verified account once (${action})`, async ({ page }) => {
   if (action === 'close') await page.setViewportSize({ width: 390, height: 844 });
   const transport = createPasswordTransport('ab'.repeat(32));
   let updated = false, verified = false;
@@ -38,11 +38,22 @@ for (const action of ['continue', 'close'] as const) test(`reset success returns
   const complete = page.getByRole('dialog', { name: 'Mật khẩu đã được cập nhật' });
   await expect(complete).toBeVisible();
   await expect(page.locator('.oauth-welcome')).toHaveCount(0);
-  if (action === 'continue') await complete.getByRole('button', { name: /Tiếp tục vào cửa hàng/ }).click();
+  if (action === 'verified-before-continue') {
+    finishVerification();
+    await expect.poll(() => verified).toBe(true);
+    // /me changes the app from guest to this account while the reset dialog is
+    // still open. The scrubbed, single-use link must never be read a second time.
+    await expect(page.getByRole('button', { name: `Tài khoản của ${user.name}`, exact: true })).toBeVisible();
+    await expect(complete).toBeVisible();
+    await expect(page.getByText(/Liên kết thiếu thông tin hoặc đã được mở/)).toHaveCount(0);
+  }
+  if (action !== 'close') await complete.getByRole('button', { name: /Tiếp tục vào cửa hàng/ }).click();
   else await complete.getByRole('button', { name: 'Đóng', exact: true }).click();
   await expect(page).toHaveURL('/');
-  expect(verified).toBe(false);
-  await expect(page.locator('.oauth-welcome')).toHaveCount(0);
+  if (action !== 'verified-before-continue') {
+    expect(verified).toBe(false);
+    await expect(page.locator('.oauth-welcome')).toHaveCount(0);
+  }
   finishVerification();
   const welcome = page.getByRole('dialog', { name: 'Đăng nhập thành công' });
   await expect(welcome).toBeVisible();

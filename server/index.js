@@ -1,6 +1,7 @@
 import { sessionRefreshHandler } from './session-refresh.js';
 import { sessionLogoutHandler } from './session-logout.js';
 import { createRefreshCookies } from './refresh-cookies.js';
+import { createStudioGate } from './studio-gate.js';
 import express from "express";
 import { createServer as createHttpServer } from 'node:http';
 import { createChatLive } from './chat-live.js';
@@ -98,6 +99,8 @@ export const bankPayments = createBankPayments({
 const paymentRouting = createPaymentRouting({store,config});
 const infraConfig = infrastructureConfig();
 export const infrastructure = await createInfrastructure(infraConfig);
+const actionNonces = config.mode === 'supabase' ? createSupabaseNonceStore(store) : createMemoryNonceStore();
+const studioGate = createStudioGate({ config, store, nonceStore: actionNonces });
 const paymentIngress = createPaymentIngress({
   config,
   bankPayments,
@@ -180,6 +183,9 @@ app.use('/api', apiLimits.early);
 // than allocating a decompression stream for it.
 app.use(express.json({ limit: '100kb', inflate: false }));
 app.use(cookieParser());
+// Studio exchange has its own exact DB-origin CSRF check. Mount only this
+// capability router here; all ordinary mutations retain the storefront check.
+app.use('/api/studio-gate', studioGate.publicRouter);
 app.use("/api", (req, res, next) => {
   try {
     if (
@@ -210,7 +216,6 @@ function setAuth(res, s) {
 }
 const verifyCaptcha = captchaGuard(config.captcha);
 app.post(['/api/auth/login', '/api/auth/register', '/api/auth/registration/resend', '/api/auth/registration/verify', '/api/auth/forgot'], verifyCaptcha);
-const actionNonces = config.mode === 'supabase' ? createSupabaseNonceStore(store) : createMemoryNonceStore();
 const registration = createRegistration({ config, store, makeAuthClient, nonceStore: actionNonces,
   checkDomain: config.mode === 'supabase' && config.signupEmailApi ? createDisposableDomainLookup() : undefined });
 const passwordTransport = createPasswordTransport(config.encryption, undefined, {
@@ -293,6 +298,7 @@ const admin = (req, res, next) =>
 const uuid = z.uuid();
 app.use('/api', apiAccessGuard({ auth, admin }));
 app.use('/api', apiLimits.authenticated);
+app.use('/api/admin', studioGate.privateRouter);
 app.use('/api', securityCenter.router);
 app.use('/api', ipAccess.router);
 const actionVerification = createActionVerification({ config, store, makeAuthClient, nonceStore: actionNonces, limiter });
@@ -1344,7 +1350,7 @@ if (process.env.NODE_ENV !== "test") {
   const idsIngest = await startIdsIngest({ path: config.idsSocket, record: securityCenter.record });
   const server = createServer().listen(
     config.port,
-    config.production ? "0.0.0.0" : "127.0.0.1",
+    config.host,
     () =>
       console.log(
         `KEYNEST API http://127.0.0.1:${config.port} [${config.mode}]`,
@@ -1355,8 +1361,9 @@ if (process.env.NODE_ENV !== "test") {
   const ipBanTimer = setInterval(() => void ipAccess.refresh(), 5000);
   ipBanTimer.unref();
   const securityEmailWorker = createSecurityEmailWorker({ store, config });
-  const securityEmailTimer = setInterval(() => void securityEmailWorker.tick(), 15000);
+  const securityEmailTimer = setInterval(() => void securityEmailWorker.tick(), 5000);
   securityEmailTimer.unref();
+  void securityEmailWorker.tick();
   const timer = setInterval(
     () =>
       Promise.resolve(store.expire()).catch((e) =>
@@ -1366,7 +1373,7 @@ if (process.env.NODE_ENV !== "test") {
   );
   timer.unref();
   const receiptWorker = createReceiptWorker({ store, config });
-  const receiptTimer = setInterval(() => void receiptWorker.tick(), 15000);
+  const receiptTimer = setInterval(() => void receiptWorker.tick(), 5000);
   receiptTimer.unref();
   void receiptWorker.tick();
   const supportEmailWorker = createSupportEmailWorker({ store, config });

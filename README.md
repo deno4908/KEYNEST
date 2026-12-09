@@ -188,6 +188,12 @@ Bảng nghiệp vụ có RLS và giới hạn quyền trực tiếp `anon`/`auth
 <a id="authentication"></a>
 ## Đăng nhập, email và bảo mật
 
+[Bảng 15 lớp bảo mật và cách kiểm chứng](deploy/security-evidence.txt) gồm lệnh xem cấu hình đã lọc trên VPS, test hành vi và kết quả mong đợi. Bộ thu chỉ đọc [security-evidence.py](scripts/security-evidence.py) xuất quyền DB, cổng mạng, trạng thái dịch vụ và thống kê hàng đợi; không xuất nội dung `.env`, cookie, token, mật khẩu hay dữ liệu đơn hàng. Cần đối chiếu cấu hình thực tế với test, không suy ra một tính năng đã bật chỉ từ mã nguồn.
+
+Bước [065_future_object_privileges.sql](supabase/migrations/065_future_object_privileges.sql) cần chạy bằng `supabase_admin` trên self-host, không dùng role SQL Editor thiếu quyền. Nó siết quyền mặc định của đối tượng tạo mới; các quyền bảng/hàm/sequence hiện tại được giữ nguyên. Quyền thực thi browser của hàm tạo mới phải được cấp rõ ràng; thay đổi mặc định hàm của hai owner áp dụng cả ngoài schema `public`.
+
+Studio có lớp admin KEYNEST trong [studio-gate.js](server/studio-gate.js), dùng [066_studio_admin_access.sql](supabase/migrations/066_studio_admin_access.sql) để kiểm tra phiên/role/thu hồi/MFA/hạn mật khẩu. Cần cài Nginx gate trong [deploy/studio](deploy/studio) và bật `STUDIO_GATE_ENABLED=true` sau khi backend mới sẵn sàng; chỉ chạy SQL không chặn giao diện Studio. Đường `/admin/studio` cấp quyền dùng một lần trong 60 giây, đổi thành cookie riêng tối đa 15 phút; quyền DB được kiểm lại với cache tối đa một giây. Nginx bảo vệ cả `/project/*`, `/api/platform/*` và các nhánh Studio khác, sau đó vẫn giữ Basic authentication của gateway. Các API Supabase `/auth/v1`, `/rest/v1`, `/storage/v1`, `/realtime/v1`, `/functions/v1`, `/graphql/v1` giữ xác thực riêng để web tiếp tục hoạt động.
+
 ### Phiên, quyền và mật khẩu
 
 Supabase Auth xác minh email/mật khẩu và Google/Discord. Cookie xác thực dùng `HttpOnly`, `SameSite=Lax`, `Secure` ở production; access token có thể giữ trong bộ nhớ ứng dụng. Quyền nghiệp vụ lấy từ profile/phiên server; kiểm tra khóa tài khoản, thu hồi phiên, MFA và OTP admin cho thao tác cần bảo vệ.
@@ -672,7 +678,7 @@ exit
 
 Để xem dữ liệu trong bản dump dưới dạng SQL sau khi giải mã, dùng `pg_restore --file=database-readable.sql database.dump` ở thư mục `extracted`, rồi `less database-readable.sql` (nhấn `q` để thoát). Không truyền `--dbname` khi chỉ muốn xuất SQL ra tệp; lệnh này không kết nối/khôi phục vào database đang chạy. File SQL giải mã có dữ liệu nhạy cảm, giữ trong thư mục private của quản trị viên. Dùng rclone với user `keynest-backup` khi tải từ Drive để việc làm mới token vẫn giữ đúng quyền sở hữu cấu hình.
 
-Có thể dùng [script Python giải mã](scripts/decrypt-backup.py) trên VPS hoặc Windows (Python 3.9+). Script gọi công cụ `age` đã cài, cần **khóa riêng gốc `recovery.agekey`**, kiểm tra SHA-256 trong `COMPLETE.json` nếu file này nằm cạnh bản mã và kiểm tra toàn bộ `SHA256SUMS` sau giải mã. Chỉ nhận năm file thường của bộ backup, từ chối đường dẫn/link lạ và yêu cầu thư mục đầu ra mới. Khi không có `COMPLETE.json`, script thông báo bỏ qua kiểm tra checksum bản tải xuống. Khóa riêng không thể thay bằng public key `age1...` hoặc tạo mới để mở bản cũ.
+Có thể dùng [script Python giải mã](scripts/decrypt-backup.py) trên VPS hoặc Windows (Python 3.9+). Script nhận cả Cloud v1 và self-host v2, gọi công cụ `age` đã cài, cần **khóa riêng gốc `recovery.agekey`**, kiểm tra SHA-256 trong `COMPLETE.json` nếu file này nằm cạnh bản mã và kiểm tra toàn bộ `SHA256SUMS` sau giải mã. Nó từ chối đường dẫn/link lạ và yêu cầu thư mục đầu ra mới; các tar Storage/cấu hình của v2 được giữ nguyên. Xem [hướng dẫn lấy khóa gốc và giải mã self-host](deploy/decrypt-selfhost-backup.txt), gồm `--decrypt-web-env` và SQL cho DB phụ. Khi không có `COMPLETE.json`, script thông báo bỏ qua kiểm tra checksum bản tải xuống. Khóa riêng không thể thay bằng public key `age1...` hoặc tạo mới để mở bản cũ.
 
 ```bash
 python3 scripts/decrypt-backup.py /root/keynest-restore-check/backup.tar.age \

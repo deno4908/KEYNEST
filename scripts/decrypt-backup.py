@@ -22,6 +22,11 @@ import tempfile
 
 FILES = {"database.dump", "roles.sql", "contents.list", "manifest.json", "SHA256SUMS"}
 DATA_FILES = FILES - {"SHA256SUMS"}
+SELFHOST_FILES = FILES | {"storage.tar.gz", "configuration.tar.gz", "web.env.age"}
+
+
+def backup_file(name):
+    return name in SELFHOST_FILES or re.fullmatch(r'databases/[A-Za-z_][A-Za-z0-9_-]{0,62}\.dump', name) is not None
 
 
 def sha256(path):
@@ -51,36 +56,52 @@ def check_download(archive, marker):
 
 
 def extract_backup(archive, output):
-    # These backups contain exactly five flat regular files. Never extract paths,
-    # links, devices, duplicates or unexpected files from an arbitrary tar archive.
+    # Allow both the legacy five-file Cloud archive and the version-2 self-host
+    # archive. Nested configuration/Storage tars remain packed; never extract
+    # arbitrary paths, links/devices or apply their ownership to the live host.
     seen = set()
     with tarfile.open(archive, mode="r|") as bundle:
         for member in bundle:
-            if member.name not in FILES or not member.isfile() or member.name in seen:
+            if not backup_file(member.name) or not member.isfile() or member.name in seen or len(seen) >= 512:
                 raise ValueError("Unexpected, duplicate or unsafe entry in the backup archive.")
             seen.add(member.name)
             source = bundle.extractfile(member)
             if source is None:
                 raise ValueError("Cannot read backup archive entry.")
-            with source, (output / member.name).open("xb") as target:
+            destination = output / member.name
+            destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with source, destination.open("xb") as target:
                 shutil.copyfileobj(source, target, length=1024 * 1024)
-    if seen != FILES:
+    if seen == FILES:
+        return 1
+    if not SELFHOST_FILES.issubset(seen):
         raise ValueError("Incomplete KEYNEST archive: required files are missing.")
+    manifest = json.loads((output / 'manifest.json').read_text(encoding='utf-8'))
+    databases = manifest.get('databases')
+    if manifest.get('format') != 2 or manifest.get('purpose') != 'keynest_selfhost_recovery' or not isinstance(databases, list):
+        raise ValueError('Invalid self-host recovery manifest.')
+    if not databases or any(not isinstance(name, str) or re.fullmatch(r'[A-Za-z_][A-Za-z0-9_-]{0,62}', name) is None for name in databases) or len(set(databases)) != len(databases) or 'postgres' not in databases:
+        raise ValueError('Invalid self-host database list.')
+    expected = SELFHOST_FILES | {f'databases/{name}.dump' for name in databases if name != 'postgres'}
+    if seen != expected:
+        raise ValueError('Incomplete self-host archive: database list does not match its files.')
+    return 2
 
 
 def check_contents(output):
+    data_files = {p.relative_to(output).as_posix() for p in output.rglob('*') if p.is_file() and p.name != 'SHA256SUMS'}
     checked = set()
     for line in (output / "SHA256SUMS").read_text(encoding="ascii").splitlines():
         match = re.fullmatch(r"([0-9a-fA-F]{64}) [ *](.+)", line)
         if not match:
             raise ValueError("Invalid SHA256SUMS entry.")
         expected, name = match.groups()
-        if name not in DATA_FILES or name in checked:
+        if name not in data_files or not backup_file(name) or name in checked:
             raise ValueError("Unexpected or duplicate SHA256SUMS entry.")
         if not hmac.compare_digest(sha256(output / name), expected.lower()):
             raise ValueError(f"Decrypted file checksum mismatch: {name}")
         checked.add(name)
-    if checked != DATA_FILES:
+    if checked != data_files:
         raise ValueError("SHA256SUMS does not cover all required files.")
 
 
@@ -114,13 +135,21 @@ def decrypt(args):
         # No shell, secrets in arguments, or database connection options.
         # Do not process unauthenticated partial plaintext if age fails.
         subprocess.run([age, "--decrypt", "--identity", str(key), "--output", str(plain), str(archive)], check=True)
-        extract_backup(plain, extracted)
+        version = extract_backup(plain, extracted)
         check_contents(extracted)
         print("Decrypted file checksums: OK", flush=True)
+        print('Backup format: ' + ('self-host v2 (database + Storage + configuration)' if version == 2 else 'Cloud v1'), flush=True)
         if pg_restore:
             print("Exporting SQL locally (no database connection)...", flush=True)
             subprocess.run([pg_restore, "--file", str(extracted / "database-readable.sql"),
                             str(extracted / "database.dump")], check=True)
+            for extra in sorted((extracted / 'databases').glob('*.dump')):
+                subprocess.run([pg_restore, '--file', str(extra.with_name(extra.stem + '-readable.sql')), str(extra)], check=True)
+        if getattr(args, 'decrypt_web_env', False):
+            if version != 2:
+                raise ValueError('--decrypt-web-env requires a self-host v2 backup.')
+            subprocess.run([age, '--decrypt', '--identity', str(key), '--output', str(extracted / 'web.env'),
+                            str(extracted / 'web.env.age')], check=True)
         # Reserve a new destination, then move only our verified files into it.
         output.mkdir(mode=0o700)
         for item in extracted.iterdir():
@@ -136,6 +165,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True, help="NEW private directory for decrypted files")
     parser.add_argument("--complete", type=Path, help="Completion JSON; default: COMPLETE.json beside the archive, if present")
     parser.add_argument("--sql", action="store_true", help="Also export database-readable.sql using pg_restore")
+    parser.add_argument('--decrypt-web-env', action='store_true', help='Also decrypt the nested web.env.age into web.env (contains secrets; self-host v2 only)')
     parser.add_argument("--age-bin", default="age", help="age executable name or full path")
     parser.add_argument("--pg-restore", default="pg_restore", help="pg_restore executable name or full path")
     args = parser.parse_args()

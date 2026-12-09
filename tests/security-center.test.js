@@ -87,3 +87,28 @@ test('security email uses active admin claim payload, stable idempotency and fen
     assert.equal(ack.p_claim, 'lease'); assert.equal(ack.p_sent, ok);
   }
 });
+
+test('IDS mail created after an idle poll is sent on the next five-second poll; outages retain backoff', async () => {
+  let now = 0, queued = false, broken = false, claims = 0, sent = 0;
+  const worker = createSecurityEmailWorker({
+    config: { mode: 'supabase', origin: 'https://keynest.store', securityEmails: { enabled: true, apiKey: 'fixture', sender: 'store@example.test' } },
+    monotonicNow: () => now, logger: { error() {} },
+    store: { query: async v => v, client: { rpc: async name => {
+      if (name !== 'claim_security_alert_email') return true;
+      claims++;
+      if (broken) throw new Error('unavailable');
+      if (!queued) return [];
+      queued = false;
+      return [{ id: 'job', claim_token: 'lease', payload: { ip: '192.0.2.1', email: 'admin@example.test', signals: {} } }];
+    } } },
+    fetcher: async () => { sent++; return { ok: true, json: async () => ({}) }; },
+  });
+  await worker.tick();
+  queued = true;
+  now = 4999; await worker.tick(); assert.equal(claims, 1); assert.equal(sent, 0);
+  now = 5000; await worker.tick(); assert.equal(sent, 1);
+  broken = true;
+  now = 10000; await worker.tick(); const afterFailure = claims;
+  now = 15000; await worker.tick(); assert.equal(claims, afterFailure);
+  broken = false; now = 70000; await worker.tick(); assert.equal(claims, afterFailure + 1);
+});

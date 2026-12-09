@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -74,7 +75,8 @@ function useNotifications() {
   return state;
 }
 
-// Key this provider by account ID; old requests and receipts cannot cross accounts.
+// Keep the route tree mounted across login/logout. Reset the inbox before paint
+// and fence old requests instead of keying the provider (and all its children).
 export function NotificationProvider({
   userId,
   children,
@@ -134,7 +136,12 @@ export function NotificationProvider({
     });
     return run.task;
   }, [userId]);
-  useEffect(() => {
+  useLayoutEffect(() => {
+    latestData.current = null;
+    setData(null);
+    setError('');
+    setLoading(false);
+    setVersion(v => v + 1);
     void refresh();
     return () => {
       generation.current++;
