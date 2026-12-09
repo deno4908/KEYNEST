@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import './recaptcha.css';
 
 type CaptchaApi = {
@@ -34,12 +34,23 @@ function loadCaptcha() {
 }
 
 export function Recaptcha({ siteKey, onToken }: { siteKey: string; onToken: (token: string) => void }) {
+  const viewport = useRef<HTMLDivElement>(null);
   const container = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(1);
   const callback = useRef(onToken);
   callback.current = onToken;
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(0);
+  useLayoutEffect(() => {
+    const element = viewport.current;
+    if (!element) return;
+    const measure = () => { if (element.clientWidth) setScale(Math.min(1, element.clientWidth / 304)); };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
   useEffect(() => {
     let active = true;
     let id: number | undefined;
@@ -55,7 +66,7 @@ export function Recaptcha({ siteKey, onToken }: { siteKey: string; onToken: (tok
       api = loaded;
       id = loaded.render(element, {
         sitekey: siteKey, theme: 'dark',
-        size: (container.current?.clientWidth || 304) < 304 ? 'compact' : 'normal',
+        size: 'normal',
         callback: (token: string) => { if (active) { setError(''); callback.current(token); } },
         'expired-callback': () => { if (active) { callback.current(''); setError('Xác minh đã hết hạn. Vui lòng chọn lại.'); } },
         'error-callback': () => { if (active) { callback.current(''); setError('Không xác minh được. Vui lòng thử lại.'); } },
@@ -69,7 +80,9 @@ export function Recaptcha({ siteKey, onToken }: { siteKey: string; onToken: (tok
     };
   }, [siteKey, attempt]);
   return <div className="auth-captcha">
-    <div ref={container} />
+    <div className="auth-captcha-viewport" ref={viewport} style={{ height: 78 * scale }}>
+      <div className="auth-captcha-widget" ref={container} style={{ transform: `translateX(-50%) scale(${scale})` }} />
+    </div>
     {loading && <p role="status">Đang tải xác minh chống spam…</p>}
     {error && <div role="alert"><p>{error}</p><button type="button" onClick={() => setAttempt(n => n + 1)}>Thử lại reCAPTCHA</button></div>}
   </div>;

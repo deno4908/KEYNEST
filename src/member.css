@@ -433,6 +433,10 @@ small,
   outline: 1px solid var(--accent);
   outline-offset: 0;
 }
+.auth-dialog .auth-readonly-email { position: relative; min-width: 0; }
+.auth-dialog .auth-readonly-email > svg { position: absolute; left: 13px; top: 50%; transform: translateY(-50%); color: #a28c7d; pointer-events: none; }
+.auth-dialog .auth-form .auth-readonly-email input { height: 46px; padding: 0 12px 0 40px; border: 1px solid #36383f; border-radius: 8px; background: #ffffff03; color: #c6c7cf; font-size: 14px; font-weight: 400; text-overflow: ellipsis; }
+@media (max-width: 760px) { .auth-dialog .auth-form .auth-readonly-email input { font-size: 16px; } }
 .auth-label-row {
   display: flex;
   align-items: baseline;

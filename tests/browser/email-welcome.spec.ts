@@ -2,6 +2,12 @@ import { test, expect } from '@playwright/test';
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('kn-academic-notice-dismissed-v1', '1'));
+  // Catalog/media traffic is unrelated to these auth flows; keep its shared IP
+  // bucket available without weakening the server's limits for the test.
+  await page.route('**/api/products', route => route.fulfill({ json: [] }));
+  await page.route(/\/api\/products\?live=1$/, route => route.fulfill({ contentType: 'text/event-stream', body: 'retry: 600000\ndata: []\n\n' }));
+  await page.route('**/api/region', route => route.fulfill({ json: { allowed: true } }));
+  await page.route('**/api/config', route => route.fulfill({ json: { mode: 'demo', captcha: { enabled: false, site_key: null } } }));
 });
 
 test('email login shows welcome only on success, closes and does not replay', async ({ page }) => {

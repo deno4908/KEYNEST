@@ -83,6 +83,7 @@ import { Catalog } from "./Catalog";
 import { rememberProduct } from "./discovery";
 import { AuthModal, OAuthErrorPage } from "./Auth";
 import { OAuthWelcome, queueEmailWelcome } from './OAuthWelcome';
+import { RateLimitNotice } from './RateLimitNotice';
 import { checkRegion, isRegionRestricted } from './region';
 import { RegionRestricted } from './RegionRestricted';
 import { Avatar } from "./Avatar";
@@ -734,6 +735,7 @@ export function App() {
       </NotificationProvider>
       {/* Keep the email welcome event across the guest-to-account remount. */}
       <OAuthWelcome />
+      <RateLimitNotice />
     </StoreContext.Provider>
   );
 }

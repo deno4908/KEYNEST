@@ -39,13 +39,13 @@ export function RegistrationVerification({ pending, captcha, back, close }: {
     finally { setBusy(''); setToken(''); setCaptchaVersion(n => n + 1); }
   }
   return <VerificationCard className="registration-verification" purpose="registration" kind="email" title={success ? 'Email đã được xác minh' : 'Xác minh email'}
-    description={success ? 'Tài khoản của bạn đã sẵn sàng.' : <>{challenge ? 'Nhập mã xác nhận đã gửi đến' : 'Gửi mã xác nhận đến'}<strong className="registration-email"><Mail size={14} aria-hidden="true" /><span>{pending.email}</span></strong></>}
+    description={success ? 'Tài khoản của bạn đã sẵn sàng.' : <>{challenge ? 'Nhập mã xác nhận đã gửi đến' : 'Gửi mã xác nhận đến'}<strong className="registration-email"><Mail size={16} aria-hidden="true" /><span title={pending.email}>{pending.email}</span></strong></>}
     stage={success ? 'success' : busy === 'verifying' ? 'verifying' : busy === 'sending' ? 'sending' : challenge ? 'sent' : 'ready'}
     footer={<button type="button" disabled={!!busy || success} onClick={back}><ArrowLeft size={14} aria-hidden="true" />Quay lại đăng nhập</button>}>
     {!success && <>
       <form className="mfa-login-form" onSubmit={e => { e.preventDefault(); void submit(); }}>
         {challenge && <><label htmlFor="registration-code">Mã xác nhận trong email</label>
-          <VerificationCodeInput id="registration-code" autoFocus autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6,10}" minLength={6} maxLength={10} placeholder="000000" required disabled={!!busy} aria-invalid={!!error} aria-describedby={`registration-code-help${error ? ' registration-code-error' : ''}`} value={code} onChange={e => { setCode(e.target.value.replace(/\D/g, '')); setError(''); }} />
+          <VerificationCodeInput id="registration-code" autoFocus={window.matchMedia('(min-width: 761px)').matches} autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6,10}" minLength={6} maxLength={10} placeholder="Nhập mã xác nhận" required disabled={!!busy} aria-invalid={!!error} aria-describedby={`registration-code-help${error ? ' registration-code-error' : ''}`} value={code} onChange={e => { setCode(e.target.value.replace(/\D/g, '')); setError(''); }} />
           <p id="registration-code-help" className="mfa-login-hint">Mã chỉ dùng một lần. Kiểm tra cả hộp thư rác.</p></>}
         {error && <p id="registration-code-error" className="form-error" role="alert">{error}</p>}
         {captcha?.enabled && captcha.site_key && <div className="registration-captcha"><Recaptcha key={captchaVersion} siteKey={captcha.site_key} onToken={setToken} /></div>}

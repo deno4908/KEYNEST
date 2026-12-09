@@ -1,11 +1,22 @@
 import { rejectRegion } from './region';
 import { publishDataChange } from './dataChanges';
 import { requestActionProof } from './action-proof';
+import { reportRateLimit } from './rate-limit';
 let accessToken: string | null = null;
 let initialized = false;
 let refreshing: Promise<boolean> | null = null;
 export class ApiError extends Error {
   constructor(message: string, public status: number, public code?: string, public retryAfter?: number) { super(message); }
+}
+
+async function readBody(res: Response, path: string) {
+  const body = await res.json().catch(() => null);
+  const limit = reportRateLimit(res, body, path);
+  if (limit) throw new ApiError(limit.message, res.status, limit.code, limit.retryAfter);
+  if (body === null || typeof body !== 'object') {
+    throw new ApiError('Máy chủ chưa phản hồi đúng. Vui lòng thử lại sau.', res.ok ? 502 : res.status);
+  }
+  return body;
 }
 
 function receiveToken(res: Response) {
@@ -26,7 +37,8 @@ async function refreshAccess(): Promise<boolean> {
       method: 'POST', credentials: 'same-origin',
       headers: { 'X-App-Request': 'keynest' },
     });
-    if (res.status === 403 && (await res.clone().json().catch(() => ({}))).code === 'REGION_RESTRICTED') {
+    const body = await readBody(res, '/auth/refresh');
+    if (res.status === 403 && body.code === 'REGION_RESTRICTED') {
       accessToken = null;
       throw rejectRegion();
     }
@@ -66,17 +78,17 @@ export async function api<T>(
     });
   };
   let res = await send();
-  let body = await res.json();
+  let body = await readBody(res, path);
   if (body.code === 'REGION_RESTRICTED') { accessToken = null; throw rejectRegion(); }
   if (!recovery && res.status === 401 && body.code === 'AUTH_REQUIRED' && await refreshAccess()) {
     res = await send();
-    body = await res.json();
+    body = await readBody(res, path);
     if (body.code === 'REGION_RESTRICTED') { accessToken = null; throw rejectRegion(); }
   }
   receiveToken(res);
   if (res.status === 403 && body.code === 'ACTION_VERIFICATION_REQUIRED' && typeof options.body === 'string') {
     actionProof = await requestActionProof(path, JSON.parse(options.body));
-    res = await send(); body = await res.json(); receiveToken(res);
+    res = await send(); body = await readBody(res, path); receiveToken(res);
   }
   if (path === '/auth/logout' && res.ok) accessToken = null;
   if (path === '/auth/login' && (body.code === 'ADMIN_OTP_REQUIRED' || body.admin_otp_required || body.code === 'MFA_REQUIRED' || body.mfa_required)) {

@@ -1,6 +1,10 @@
 import { test, expect } from '@playwright/test';
 import { createPasswordTransport } from '../../server/password-transport.js';
 
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('kn-academic-notice-dismissed-v1', '1'));
+});
+
 for (const mobile of [false, true]) test(`login recovery needs a fresh CAPTCHA with OTP before showing password form (${mobile ? 'mobile' : 'desktop'})`, async ({ page }) => {
   if (mobile) await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => {
@@ -43,6 +47,10 @@ for (const mobile of [false, true]) test(`login recovery needs a fresh CAPTCHA w
   await dialog.getByRole('button', { name: 'Xác nhận CAPTCHA thử nghiệm' }).click();
   await dialog.locator('button.auth-submit').click();
   await expect(dialog.getByRole('heading', { name: 'Xác minh để đặt lại mật khẩu' })).toBeVisible();
+  const recoveryEmail = dialog.getByLabel('Email xác minh', { exact: true });
+  await expect(recoveryEmail).toHaveValue('user@example.com');
+  await expect(recoveryEmail).toHaveAttribute('readonly', '');
+  await page.screenshot({ path: `.data/security-changes/login-recovery-${mobile ? 'mobile' : 'desktop'}.png`, animations: 'disabled' });
   await expect(dialog.getByRole('button', { name: 'Gửi mã OTP', exact: true })).toBeDisabled();
   await dialog.getByRole('button', { name: 'Xác nhận CAPTCHA thử nghiệm' }).click();
   await dialog.getByRole('button', { name: 'Gửi mã OTP', exact: true }).click();

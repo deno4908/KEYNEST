@@ -6,7 +6,10 @@ import ts from 'typescript';
 async function client() {
   const source = await readFile(new URL('../src/api.ts', import.meta.url), 'utf8');
   const options = { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 } };
-  const region = ts.transpileModule(await readFile(new URL('../src/region.ts', import.meta.url), 'utf8'), options).outputText;
+  const rateLimit = ts.transpileModule(await readFile(new URL('../src/rate-limit.ts', import.meta.url), 'utf8'), options).outputText;
+  const rateLimitUrl = `data:text/javascript;base64,${Buffer.from(rateLimit).toString('base64')}#${Math.random()}`;
+  const region = ts.transpileModule(await readFile(new URL('../src/region.ts', import.meta.url), 'utf8'), options).outputText
+    .replace("'./rate-limit'", JSON.stringify(rateLimitUrl));
   const regionUrl = `data:text/javascript;base64,${Buffer.from(region).toString('base64')}#${Math.random()}`;
   const dataChanges = ts.transpileModule(await readFile(new URL('../src/dataChanges.ts', import.meta.url), 'utf8'), options).outputText;
   const dataChangesUrl = `data:text/javascript;base64,${Buffer.from(dataChanges).toString('base64')}#${Math.random()}`;
@@ -14,10 +17,12 @@ async function client() {
   const proofUrl = `data:text/javascript;base64,${Buffer.from(proof).toString('base64')}#${Math.random()}`;
   const js = ts.transpileModule(source, options).outputText
     .replace("'./region'", JSON.stringify(regionUrl))
+    .replace("'./rate-limit'", JSON.stringify(rateLimitUrl))
     .replace("'./dataChanges'", JSON.stringify(dataChangesUrl))
     .replace("'./action-proof'", JSON.stringify(proofUrl));
   const broker = await import(proofUrl);
-  return { ...await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}#${Math.random()}`), registerActionProofDialog: broker.registerActionProofDialog };
+  return { ...await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}#${Math.random()}`),
+    ...await import(rateLimitUrl), registerActionProofDialog: broker.registerActionProofDialog };
 }
 const response = (body, status = 200, token) => new Response(JSON.stringify(body), {
   status, headers: { 'Content-Type': 'application/json', ...(token ? { 'X-Access-Token': token } : {}) },
@@ -174,4 +179,63 @@ test('session refresh retries prepare a fresh encrypted request body', async t =
   await api('/me/password', { method: 'POST' }, async () => JSON.stringify({ encrypted_credentials: `request-${++prepared}` }));
   assert.equal(refreshes, 2);
   assert.deepEqual(bodies, ['{"encrypted_credentials":"request-1"}', '{"encrypted_credentials":"request-2"}']);
+});
+
+test('HTML 429 from a proxy reports its Retry-After and never replays a write', async t => {
+  let writes = 0;
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url === '/api/auth/refresh') return response({}, 401);
+    writes++;
+    return new Response('<html><h1>429 Too Many Requests</h1></html>', {
+      status: 429, headers: { 'Content-Type': 'text/html', 'Retry-After': '12' },
+    });
+  });
+  const { post, ApiError, getRateLimit } = await client();
+  await assert.rejects(post('/orders', { idempotency: 'unchanged' }), error => {
+    assert.ok(error instanceof ApiError);
+    assert.equal(error.status, 429); assert.equal(error.code, 'RATE_LIMITED');
+    assert.equal(error.retryAfter, 12); assert.match(error.message, /thao tác quá nhanh/);
+    return true;
+  });
+  assert.equal(writes, 1);
+  assert.equal(getRateLimit().path, '/orders');
+  assert.equal(getRateLimit().retryAfter, 12);
+});
+
+test('rate-limited refresh is reported before sending the private request', async t => {
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async url => {
+    assert.equal(url, '/api/auth/refresh'); calls++;
+    return response({ error: 'Slow down', code: 'RATE_LIMITED', retry_after: 5 }, 429);
+  });
+  const { api, getRateLimit } = await client();
+  await assert.rejects(api('/me'), error => error.status === 429 && error.retryAfter === 5);
+  assert.equal(calls, 1); assert.equal(getRateLimit().path, '/auth/refresh');
+});
+
+test('Retry-After supports HTTP dates, preserves business codes and uses the longer valid wait', async t => {
+  const now = Date.parse('2026-12-09T06:00:00Z');
+  t.mock.method(Date, 'now', () => now);
+  t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({
+    error: 'Tạm khóa gửi OTP.', code: 'RECOVERY_OTP_LOCKED', retry_after: 20,
+  }), { status: 429, headers: { 'Retry-After': new Date(now + 30000).toUTCString() } }));
+  const { post, getRateLimit } = await client();
+  await assert.rejects(post('/auth/login-recovery/send', {}), error =>
+    error.code === 'RECOVERY_OTP_LOCKED' && error.retryAfter === 30 && error.message === 'Tạm khóa gửi OTP.');
+  assert.equal(getRateLimit().retryAt, now + 30000);
+});
+
+test('invalid Retry-After does not invent a countdown and a stale dismissal cannot hide a newer notice', async t => {
+  t.mock.method(globalThis, 'fetch', async () => new Response('Rate limited', {
+    status: 429, headers: { 'Retry-After': '-10' },
+  }));
+  const { api, getRateLimit, dismissRateLimit } = await client();
+  await assert.rejects(api('/products'), error => error.status === 429 && error.retryAfter === undefined);
+  const first = getRateLimit();
+  assert.equal(first.retryAt, undefined);
+  await assert.rejects(api('/config'));
+  dismissRateLimit(first.id);
+  assert.ok(getRateLimit());
+  dismissRateLimit(getRateLimit().id);
+  assert.equal(getRateLimit(), null);
 });

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Mail, ShieldCheck } from 'lucide-react';
 import { ApiError, post } from './api';
 import { Recaptcha } from './Recaptcha';
 import { setRecoveryTicket } from './recovery-ticket';
@@ -58,7 +58,9 @@ export function LoginRecovery({ email, captcha, back, close }: {
     </div>
     <form className="auth-form" onSubmit={submit}>
       <fieldset disabled={busy || locked}>
-        <div className="auth-field"><label>Email xác minh<input type="email" value={email} readOnly autoComplete="email" /></label></div>
+        <div className="auth-field"><label htmlFor="recovery-email">Email xác minh</label>
+          <div className="auth-readonly-email"><Mail size={17} aria-hidden="true" /><input id="recovery-email" type="email" value={email} title={email} readOnly autoComplete="email" /></div>
+        </div>
         {challenge && <div className="auth-field"><label htmlFor="recovery-otp">Mã OTP trong email</label>
           <input id="recovery-otp" name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6,10}" minLength={6} maxLength={10}
             value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ''))} placeholder="Nhập mã OTP" required autoFocus />

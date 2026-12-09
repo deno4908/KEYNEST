@@ -38,17 +38,19 @@ export function AuthModal({ close }: { close: () => void }) {
   const [message, setMessage] = useState("");
   const [captcha, setCaptcha] = useState<{ enabled: boolean; site_key: string | null } | null>(null);
   const [captchaConfigError, setCaptchaConfigError] = useState('');
+  const [captchaConfigAttempt, setCaptchaConfigAttempt] = useState(0);
   const [captchaToken, setCaptchaToken] = useState('');
   const [captchaVersion, setCaptchaVersion] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
+    setCaptchaConfigError('');
     api<{ captcha: { enabled: boolean; site_key: string | null } }>('/config', { signal: controller.signal })
       .then(data => {
         if (!data.captcha || (data.captcha.enabled && !data.captcha.site_key)) throw new Error('Cấu hình xác minh chưa sẵn sàng. Vui lòng tải lại trang.');
         setCaptcha(data.captcha);
       }).catch(error => { if (!controller.signal.aborted) setCaptchaConfigError(error.message); });
     return () => controller.abort();
-  }, []);
+  }, [captchaConfigAttempt]);
   const captchaBlocked = !captcha || (captcha.enabled && !captchaToken);
   const resetCaptcha = () => { setCaptchaToken(''); setCaptchaVersion(n => n + 1); };
   const [email, setEmail] = useState("");
@@ -214,7 +216,7 @@ export function AuthModal({ close }: { close: () => void }) {
         ? "Quên mật khẩu?"
         : "Chào mừng trở lại.";
   const registering = tab === "register";
-  if (registration) return <Modal title="Xác minh email" close={() => !busy && close()} className="mfa-challenge-dialog">
+  if (registration) return <Modal title="Xác minh email" close={() => !busy && close()} className="mfa-challenge-dialog registration-dialog">
     <RegistrationVerification pending={registration} captcha={captcha} close={close} back={() => { setRegistration(null); changeTab('login'); setError(''); resetCaptcha(); }} />
   </Modal>;
   return (
@@ -543,7 +545,9 @@ export function AuthModal({ close }: { close: () => void }) {
                       <LegalConsent terms={acceptedTerms} data={acceptedData} account onTerms={setAcceptedTerms} onData={setAcceptedData} />
                     </>}
                     <>
-                      {captchaConfigError && <p className="form-error" role="alert">{captchaConfigError}</p>}
+                      {captchaConfigError && <div className="auth-config-error"><p className="form-error" role="alert">{captchaConfigError}</p>
+                        <button type="button" className="text-button" onClick={() => setCaptchaConfigAttempt(attempt => attempt + 1)}>Tải lại xác minh</button>
+                      </div>}
                       {!captcha && !captchaConfigError && <p role="status">Đang tải cấu hình đăng nhập…</p>}
                       {captcha?.enabled && captcha.site_key && <Recaptcha key={`${tab}-${captchaVersion}`} siteKey={captcha.site_key} onToken={setCaptchaToken} />}
                     </>

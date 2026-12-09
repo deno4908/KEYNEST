@@ -1,8 +1,25 @@
 import { test, expect } from '@playwright/test';
 
+let catalogFixture: unknown[] = [];
+test.beforeAll(async ({ request }) => {
+  const response = await request.get('/api/products');
+  expect(response.ok()).toBe(true);
+  const products = await response.json();
+  expect(Array.isArray(products)).toBe(true);
+  catalogFixture = products.slice(0, 4);
+});
+
 test.beforeEach(async ({ page, request }) => {
   await expect.poll(async () => { try { const response = await request.get('/api/health'); return (await response.json()).mode; } catch { return null; } }, { timeout: 15000 }).toBe('demo');
   await page.addInitScript(() => localStorage.setItem('kn-academic-notice-dismissed-v1', '1'));
+  await page.route('**/api/region', route => route.fulfill({ json: { allowed: true } }));
+  await page.route('**/api/config', route => route.fulfill({ json: { mode: 'demo', captcha: { enabled: false, site_key: null } } }));
+  await page.route('**/api/auth/refresh', route => route.fulfill({ status: 401, json: { error: 'Unauthenticated' } }));
+  await page.route('**/api/me', route => route.fulfill({ status: 401, json: { error: 'Unauthenticated' } }));
+  // Keep the catalog snapshot and SSE consistent; auth/OTP are the subject of
+  // these tests, while general request limits are exercised in their own suite.
+  await page.route('**/api/products', route => route.fulfill({ json: catalogFixture }));
+  await page.route(/\/api\/products\?live=1$/, route => route.fulfill({ contentType: 'text/event-stream', body: `retry: 600000\ndata: ${JSON.stringify(catalogFixture)}\n\n` }));
 });
 
 test('registration waits for the email OTP, rejects a wrong code and completes only after verification', async ({ page }) => {
@@ -82,8 +99,7 @@ for (const width of [1280, 390, 320]) test(`registration fits with CAPTCHA and s
   });
   await page.route('https://www.google.com/recaptcha/api.js*', route => route.fulfill({ contentType: 'application/javascript', body: '// Local CAPTCHA fixture; no provider or email is contacted.' }));
   await page.route('**/api/config', async route => {
-    const response = await route.fetch();
-    await route.fulfill({ json: { ...await response.json(), mode: 'supabase', captcha: { enabled: true, site_key: 'fixture' } } });
+    await route.fulfill({ json: { mode: 'supabase', captcha: { enabled: true, site_key: 'fixture' } } });
   });
   const email = 'long.registration.address+preview@example.test';
   await page.route('**/api/auth/login', route => route.fulfill({ status: 403, json: { code: 'EMAIL_VERIFICATION_REQUIRED' } }));
