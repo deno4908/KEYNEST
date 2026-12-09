@@ -19,7 +19,7 @@ export function captchaGuard(config, fetcher = fetch) {
       if (!config.enabled) return next();
       const token = req.headers['x-captcha-token'];
       if (typeof token !== 'string' || !token.trim() || token.length > 8192)
-        throw new AppError('Vui lòng hoàn thành reCAPTCHA.', 400);
+        throw Object.assign(new AppError('Vui lòng hoàn thành reCAPTCHA.', 400), { code: 'CAPTCHA_REQUIRED' });
       let result;
       try {
         const response = await fetcher('https://www.google.com/recaptcha/api/siteverify', {
@@ -35,7 +35,7 @@ export function captchaGuard(config, fetcher = fetch) {
       }
       // Google verifies signature, expiry and single use. Also bind to this site.
       if (result?.success !== true || result.hostname !== config.hostname)
-        throw new AppError('reCAPTCHA không hợp lệ hoặc đã hết hạn. Vui lòng xác minh lại.', 400);
+        throw Object.assign(new AppError('reCAPTCHA không hợp lệ hoặc đã hết hạn. Vui lòng xác minh lại.', 400), { code: 'CAPTCHA_INVALID' });
       next();
     } catch (error) { next(error); }
   };

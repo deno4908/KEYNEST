@@ -88,6 +88,8 @@ export async function api<T>(
     if (body?.code === 'REGION_RESTRICTED') { accessToken = null; throw rejectRegion(); }
   }
   receiveToken(res);
+  if (body?.code === 'PASSWORD_EXPIRED' && typeof window !== 'undefined')
+    window.dispatchEvent(new Event('keynest:password-expired'));
   if (res.status === 403 && body?.code === 'ACTION_VERIFICATION_REQUIRED' && typeof options.body === 'string') {
     actionProof = await requestActionProof(path, JSON.parse(options.body));
     res = await send(); body = await readBody(res, path); receiveToken(res);

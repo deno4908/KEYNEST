@@ -39,6 +39,8 @@ export type Product = {
   rating_counts: number[];
 };
 export type User = {
+  password_expired?: boolean;
+  password_expires_at?: string | null;
   seller_name?: string;
   seller_terms_version?: string;
   seller_terms_accepted_at?: string;

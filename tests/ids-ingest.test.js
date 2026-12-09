@@ -1,0 +1,35 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { request } from 'node:http';
+import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { startIdsIngest } from '../server/ids-ingest.js';
+
+test('IDS Unix receiver accepts sanitized WAF batches only and keeps storage errors private', { skip: process.platform === 'win32' }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'keynest-ids-test-'));
+  const path = join(directory, 'ingest.sock');
+  let saved = 0, offline = false;
+  const receiver = await startIdsIngest({ path, directory, logger: { error() {} }, record: async () => {
+    if (offline) throw new Error('private database credentials must not leak');
+    saved++;
+  } });
+  const post = body => new Promise((resolve, reject) => {
+    const req = request({ socketPath: path, path: '/events', method: 'POST', headers: { 'Content-Type': 'application/json' } }, res => {
+      const chunks = []; res.on('data', chunk => chunks.push(chunk));
+      res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString() }));
+    });
+    req.on('error', reject); req.end(JSON.stringify(body));
+  });
+  try {
+    assert.equal((await stat(path)).mode & 0o777, 0o660);
+    const event = { id: 'a'.repeat(64), ip: '192.0.2.9', source: 'waf', kind: 'waf_match', route: '/waf',
+      count: 1, rule_ids: [930120], observed_at: new Date().toISOString() };
+    assert.equal((await post([event])).status, 200); assert.equal(saved, 1);
+    for (const patch of [{ source: 'app' }, { ip: 'not-an-ip' }, { token: 'private' }, { kind: 'auth_failure' }])
+      assert.equal((await post([{ ...event, ...patch }])).status, 400);
+    assert.equal(saved, 1);
+    offline = true;
+    const failure = await post([event]); assert.equal(failure.status, 503); assert.doesNotMatch(failure.body, /credentials/);
+  } finally { await receiver.close(); await rm(directory, { recursive: true, force: true }); }
+});

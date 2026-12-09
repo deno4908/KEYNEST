@@ -86,6 +86,7 @@ import { OAuthWelcome, queueEmailWelcome } from './OAuthWelcome';
 import { RateLimitNotice } from './RateLimitNotice';
 import { Toast } from './Toast';
 import { FormCaptcha, useFormCaptcha } from './FormCaptcha';
+import { PasswordExpired } from './PasswordExpired';
 import { checkRegion, isRegionRestricted } from './region';
 import { RegionRestricted } from './RegionRestricted';
 import { Avatar } from "./Avatar";
@@ -333,6 +334,20 @@ export function App() {
   const navigate = useNavigate();
   const notify = (message: string, error = false) =>
     setToast(current => ({ id: (current?.id || 0) + 1, message, error }));
+  useEffect(() => {
+    const expired = () => setUser(current => current ? { ...current, password_expired: true } : current);
+    window.addEventListener('keynest:password-expired', expired);
+    let timer: number | undefined;
+    const check = () => {
+      if (!user?.password_expires_at || user.password_expired) return;
+      const remaining = Date.parse(user.password_expires_at) - Date.now();
+      if (!Number.isFinite(remaining)) return;
+      if (remaining <= 0) expired();
+      else timer = window.setTimeout(check, Math.min(remaining, 2147483647));
+    };
+    check();
+    return () => { window.removeEventListener('keynest:password-expired', expired); window.clearTimeout(timer); };
+  }, [user?.id, user?.password_expires_at, user?.password_expired]);
   const { cart, setCart, cartReady, cartError, retryCart, flushCart } = useAccountCart(user?.id, ready, notify);
   useLiveProducts(catalogReady, setProducts);
   const [adding, setAdding] = useState(false);
@@ -428,7 +443,7 @@ export function App() {
   };
   const logout = async () => {
     try {
-      await flushCart();
+      if (!user?.password_expired) await flushCart();
       await post("/auth/logout");
       setUser(null);
       navigate("/");
@@ -459,7 +474,7 @@ export function App() {
         setUser,
       }}
     >
-      <NotificationProvider key={user?.id || 'guest'} userId={user?.id}>
+      <NotificationProvider key={user?.id || 'guest'} userId={user?.password_expired ? undefined : user?.id}>
       <div className="app-shell">
         <div className="topline">
           <div className="container">
@@ -554,6 +569,8 @@ export function App() {
             <ResetPassword />
           ) : ['/privacy', '/privacy/', '/terms', '/terms/'].includes(location.pathname) ? (
             <LegalPage privacy={location.pathname.startsWith('/privacy')} />
+          ) : user?.password_expired && !['/two-factor', '/admin-verification'].includes(location.pathname) ? (
+            <PasswordExpired logout={logout} />
           ) : user?.role === 'seller' && (user.seller_terms_version !== SELLER_TERMS_VERSION) ? (
             <Seller onboarding />
           ) : loadError ? (

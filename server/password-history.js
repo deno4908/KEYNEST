@@ -13,6 +13,7 @@ export function changeDemoPassword(user, password, now = Date.now()) {
   const next = hashPassword(password);
   user.password_history = [...history, { hash: user.password_hash, retired_at: now }];
   user.password_hash = next;
+  user.password_changed_at = new Date(now).toISOString();
 }
 
 export function createPasswordHistory(store) {

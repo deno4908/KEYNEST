@@ -4,14 +4,16 @@ import { Check, KeyRound } from "lucide-react";
 import { post } from "./api";
 import { SecurityDisclosure } from "./SecurityDisclosure";
 
-export function ChangePassword({ locked = false }: { locked?: boolean }) {
+export function ChangePassword({ locked = false, required = false, onChanged }: {
+  locked?: boolean; required?: boolean; onChanged?: () => Promise<void>;
+}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const formRef = useRef<HTMLFormElement>(null);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (locked) return;
+    if (locked || busy) return;
     const form = event.currentTarget;
     const values = Object.fromEntries(new FormData(form));
     setError("");
@@ -25,6 +27,7 @@ export function ChangePassword({ locked = false }: { locked?: boolean }) {
       const result = await post<{ message: string }>("/me/password", values);
       form.reset();
       setMessage(result.message);
+      await onChanged?.();
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -46,18 +49,7 @@ export function ChangePassword({ locked = false }: { locked?: boolean }) {
         </div>
       </div>
     );
-  return (
-    <SecurityDisclosure
-      title="Đổi mật khẩu"
-      description="Cập nhật mật khẩu để bảo vệ tài khoản"
-      icon={<KeyRound size={21} />}
-      disabled={busy}
-      onClose={() => {
-        formRef.current?.reset();
-        setError("");
-        setMessage("");
-      }}
-    >
+  const form = (
       <form
         ref={formRef}
         className="member-form member-password-form"
@@ -124,6 +116,9 @@ export function ChangePassword({ locked = false }: { locked?: boolean }) {
           </button>
         </div>
       </form>
-    </SecurityDisclosure>
   );
+  return required ? form : <SecurityDisclosure title="Đổi mật khẩu" description="Cập nhật mật khẩu để bảo vệ tài khoản"
+    icon={<KeyRound size={21} />} disabled={busy} onClose={() => {
+      formRef.current?.reset(); setError(''); setMessage('');
+    }}>{form}</SecurityDisclosure>;
 }

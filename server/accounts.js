@@ -44,7 +44,8 @@ export function accountRouter({
 }) {
   const router = Router();
   router.get("/me/password-policy", auth, (req, res) =>
-    res.json({ locked: !!req.authToken && isSocialSession(req.authToken) }),
+    res.json({ ...req.passwordPolicy, locked: !!req.authToken && isSocialSession(req.authToken),
+      expired: req.user.password_expired === true }),
   );
   router.post(
     "/me/password",

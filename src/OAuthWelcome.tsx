@@ -87,7 +87,7 @@ export function OAuthWelcome() {
   }, [provider]);
   const location = useLocation();
   const navigate = useNavigate();
-  const visible = !!user && !!provider && !['/two-factor', '/admin-verification', '/auth/error', '/reset-password'].includes(location.pathname);
+  const visible = !!user && !user.password_expired && !!provider && !['/two-factor', '/admin-verification', '/auth/error', '/reset-password'].includes(location.pathname);
   useEffect(() => {
     if (!visible) return;
     try { sessionStorage.removeItem(storageKey); } catch { /* Optional storage. */ }

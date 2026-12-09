@@ -2,6 +2,7 @@ import { Router } from "express";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { AppError, digest } from "./security.js";
+import { demoPasswordPolicy } from './password-expiry.js';
 import { enrichNotice, filterNoticeQuery, noticeCategory, notificationGroups } from './notification-feed.js';
 
 const paging = z.object({
@@ -259,6 +260,7 @@ export function createOperations(store) {
       if (session.revoked_at)
         throw new AppError("Phiên đã bị thu hồi. Vui lòng đăng nhập lại.", 401);
       req.sessionId = session.id;
+      req.passwordPolicy = demo ? demoPasswordPolicy(store, uid) : session.password_policy;
     },
     async sessions(uid, current) {
       const data = demo

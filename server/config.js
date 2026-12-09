@@ -15,6 +15,12 @@ export const config = {
     sender: process.env.ORDER_RECEIPTS_FROM || '',
   },
   captcha: captchaConfig(),
+  securityEmails: {
+    enabled: process.env.SECURITY_EMAILS_ENABLED === 'true' || (process.env.SECURITY_EMAILS_ENABLED !== 'false'
+      && !!process.env.BREVO_API_KEY && !!process.env.ORDER_RECEIPTS_FROM),
+    apiKey: process.env.BREVO_API_KEY || '', sender: process.env.ORDER_RECEIPTS_FROM || '',
+  },
+  idsSocket: process.env.IDS_SOCKET || '',
   signupEmailApi: process.env.SIGNUP_EMAIL_API_ENABLED !== 'false',
   mode: process.env.APP_MODE || "demo",
   production: process.env.NODE_ENV === "production",
@@ -63,6 +69,10 @@ if (config.supportEmails.enabled && (!config.supportEmails.apiKey || !/^[^\s@]+@
   throw new Error('Email hỗ trợ cần BREVO_API_KEY và ORDER_RECEIPTS_FROM hợp lệ.');
 if (!["demo", "supabase"].includes(config.mode))
   throw new Error("APP_MODE phải là demo hoặc supabase.");
+if (process.env.SECURITY_EMAILS_ENABLED && !['true', 'false'].includes(process.env.SECURITY_EMAILS_ENABLED))
+  throw new Error('SECURITY_EMAILS_ENABLED phải là true hoặc false.');
+if (config.securityEmails.enabled && (!config.securityEmails.apiKey || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(config.securityEmails.sender)))
+  throw new Error('Email IDS cần BREVO_API_KEY và ORDER_RECEIPTS_FROM hợp lệ.');
 if (config.production && config.mode === "demo")
   throw new Error("Không được chạy demo trong production.");
 if (

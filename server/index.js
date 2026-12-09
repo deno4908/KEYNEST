@@ -8,6 +8,10 @@ import cookieParser from "cookie-parser";
 import { createApiLimits } from './rate-limits.js';
 import { z, ZodError } from "zod";
 import { inventoryInput } from './inventory-input.js';
+import { createSecurityCenter } from './security-center.js';
+import { applyPasswordPolicy, demoPasswordPolicy, passwordUser } from './password-expiry.js';
+import { createSecurityEmailWorker } from './security-alerts.js';
+import { startIdsIngest } from './ids-ingest.js';
 import { existsSync, readFileSync } from "node:fs";
 import { socialMetadata, metadataHead, injectMetadata } from './social-preview.js';
 import { injectPublicInformation } from './public-information.js';
@@ -98,6 +102,7 @@ const paymentIngress = createPaymentIngress({
   topic: infraConfig.topic,
 });
 export const operations = createOperations(store);
+export const securityCenter = createSecurityCenter({ store, config });
 const categoryStore = createCategories(store);
 export const app = express();
 const publicCache = createPublicDataCache({ shared: infrastructure.publicCache });
@@ -130,6 +135,7 @@ app.use((req, res, next) => {
 });
 app.disable("x-powered-by");
 if (config.trustProxy) app.set("trust proxy", config.trustProxy);
+app.use(securityCenter.observe);
 app.use(
   helmet({
     contentSecurityPolicy: {
@@ -263,6 +269,7 @@ const auth = async (req, res, next) => {
     }
     return adminOtp.guard(req, res, error => {
       if (error) return next(error);
+      try { applyPasswordPolicy(req); } catch (error) { return next(error); }
       req[authorized] = true;
       next();
     });
@@ -278,6 +285,7 @@ const admin = (req, res, next) =>
 const uuid = z.uuid();
 app.use('/api', apiAccessGuard({ auth, admin }));
 app.use('/api', apiLimits.authenticated);
+app.use('/api', securityCenter.router);
 const actionVerification = createActionVerification({ config, store, makeAuthClient, nonceStore: actionNonces, limiter });
 app.use('/api', actionVerification.guard);
 app.use('/api/auth/action-verification', actionVerification.router);
@@ -592,6 +600,7 @@ app.post("/api/auth/login", async (req, res) => {
     adminOtp.clear(res);
     demoSession(res, u.id);
     user = store.profile(u.id);
+    req.passwordPolicy = demoPasswordPolicy(store, u.id);
   } else {
     const { data } = await loginProtection.authenticate(input.email, async () => {
       const client = makeAuthClient();
@@ -608,12 +617,15 @@ app.post("/api/auth/login", async (req, res) => {
     adminOtp.clear(res);
     setAuth(res, data.session);
     user = await store.profile(data.user.id);
+    req.user = user; req.authUser = data.user; req.authToken = data.session.access_token;
+    await operations.authorize(req, req.authToken);
     if (needsMfa(data.user, data.session.access_token))
       return res.json({ mfa_required: true });
     if (user.role === "admin")
       return res.json({ admin_otp_required: true });
   }
-  res.json(user);
+  req.user = user;
+  res.json(passwordUser(req));
 });
 app.post("/api/auth/register", async (req, res) => {
   const input = z
@@ -1297,6 +1309,7 @@ if (existsSync(resolve("dist/index.html"))) {
   });
 }
 app.use((err, req, res, next) => {
+  if (err.code === 'CAPTCHA_REQUIRED' || err.code === 'CAPTCHA_INVALID') req.idsSignal = 'captcha_failure';
   if (res.headersSent) return next(err);
   if (err.type === "entity.too.large")
     return res
@@ -1330,6 +1343,7 @@ export function createServer() {
   return server;
 }
 if (process.env.NODE_ENV !== "test") {
+  const idsIngest = await startIdsIngest({ path: config.idsSocket, record: securityCenter.record });
   const server = createServer().listen(
     config.port,
     config.production ? "0.0.0.0" : "127.0.0.1",
@@ -1338,6 +1352,11 @@ if (process.env.NODE_ENV !== "test") {
         `KEYNEST API http://127.0.0.1:${config.port} [${config.mode}]`,
       ),
   );
+  const idsTimer = setInterval(() => void securityCenter.flush(), 5000);
+  idsTimer.unref();
+  const securityEmailWorker = createSecurityEmailWorker({ store, config });
+  const securityEmailTimer = setInterval(() => void securityEmailWorker.tick(), 15000);
+  securityEmailTimer.unref();
   const timer = setInterval(
     () =>
       Promise.resolve(store.expire()).catch((e) =>
@@ -1361,14 +1380,17 @@ if (process.env.NODE_ENV !== "test") {
   const shutdown = async () => {
     if (shuttingDown) return;
     shuttingDown = true;
+    const force = setTimeout(() => process.exit(1), 30000);
+    force.unref();
     clearInterval(timer);
     clearInterval(receiptTimer);
     clearInterval(supportEmailTimer);
+    clearInterval(idsTimer); clearInterval(securityEmailTimer);
+    await idsIngest?.close();
+    await securityCenter.flush();
     clearInterval(tingeeTimer);
     catalogLive.close();
     chatLive.close();
-    const force = setTimeout(() => process.exit(1), 30000);
-    force.unref();
     await new Promise((done) => server.close(done));
     await infrastructure.close();
     clearTimeout(force);

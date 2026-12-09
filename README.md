@@ -210,6 +210,27 @@ Nhập kho và giao hàng thủ công gửi JSON `{ "entries": ["..."] }`. OWASP
 
 Mật khẩu 10–128 ký tự, gồm hoa/thường/số. Đổi/reset chặn mật khẩu hiện tại và mật khẩu đã thay thế trong 30 ngày. Không lưu mật khẩu rõ trong hồ sơ cửa hàng. Thay trực tiếp ngoài ứng dụng không đi qua toàn bộ chính sách API; cần hạn chế quyền quản trị Supabase.
 
+### Trung tâm bảo mật, IDS và hạn mật khẩu
+
+Áp dụng [061_security_center.sql](supabase/migrations/061_security_center.sql) sau các migration hiện có, rồi mở **Admin → Bảo mật & IDS**. Bản code vẫn phục vụ web khi chưa có bước này; dashboard báo cần migration và hạn mật khẩu chỉ bắt đầu khi schema mới được áp dụng. Không chạy lại toàn bộ database.sql trên database đã có dữ liệu.
+
+Mật khẩu đăng nhập bằng email mặc định hết hạn sau **1 ngày**. Admin chỉnh từ 1 đến 365 ngày hoặc tắt yêu cầu định kỳ. Tài khoản đã có khi cài migration được một khoảng thời gian đầy đủ từ lúc bật chính sách; tài khoản mới tính từ lúc tạo mật khẩu. Đổi hoặc reset mật khẩu trong Auth cập nhật thời gian bằng trigger, kể cả khi thực hiện ngoài giao diện web. Thay metadata hay đăng nhập lại không gia hạn mật khẩu. Phiên Google/Discord được miễn theo phương thức trong token đã xác minh. Khi hết hạn, API chặn các nghiệp vụ, cho phép xem trạng thái, xác minh MFA/admin OTP, đăng xuất và đổi mật khẩu. Luồng đổi mật khẩu vẫn cần mật khẩu hiện tại, chặn dùng lại trong 30 ngày, và thu hồi phiên cũ.
+
+IDS của ứng dụng gộp dấu hiệu theo IP: đăng nhập sai, CAPTCHA bị từ chối, vượt rate limit, truy cập quản trị bị từ chối, input lỗi và dò đường dẫn nhạy cảm. Mặc định cảnh báo khi đạt 20 điểm trong 5 phút; admin chỉnh ngưỡng/cửa sổ theo dõi trong dashboard. Dữ liệu chỉ gồm IP, nhóm đường dẫn, thời gian, loại dấu hiệu, số lần và rule ID; không lưu request body, query string, header, token hay key hàng. IP do Express xác định theo cấu hình reverse proxy hiện có, không lấy trực tiếp từ header do người dùng tự gửi. Cảnh báo để kiểm tra, không phải kết luận xâm nhập và không tự chặn IP. Bộ đệm tối đa 2.000 nhóm; dashboard báo sự kiện bị bỏ khi quá tải. Sự kiện giữ 14 ngày, IP hết hoạt động 30 ngày được dọn theo lô.
+
+Mail IDS dùng `BREVO_API_KEY` và `ORDER_RECEIPTS_FROM`, tự sẵn sàng khi đủ cả hai; đặt `SECURITY_EMAILS_ENABLED=false` để tắt worker. Admin còn điều khiển việc tạo cảnh báo email trong dashboard. Hàng đợi chỉ gửi tới admin chưa bị khóa, kiểm tra lại email Auth/quyền lúc gửi. Cùng IP mặc định cách nhau 60 phút, có thể chỉnh; mỗi admin nhận tối đa một email IDS thành công mỗi 5 phút trên tất cả IP. Mail lỗi được thử lại tối đa 8 lần với backoff; thông báo quá một ngày sẽ hủy. Email không được gửi trong demo.
+
+Để IDS nhìn thấy cả request bị Nginx/ModSecurity chặn trước API, trên **VPS web** tự chạy sau khi deploy code và áp dụng migration:
+
+```bash
+bash /opt/keynest/current/deploy/ids/install.sh
+systemctl status keynest-ids.timer --no-pager
+systemctl start keynest-ids.service
+journalctl -u keynest-ids.service -n 10 --no-pager -o cat
+```
+
+Installer không sửa rule WAF hoặc firewall. Nó tạo bộ thu đọc Native audit log `/var/log/keynest-waf/audit.log`, timer mỗi phút và Unix socket `/run/keynest-ids/ingest.sock`; không mở cổng mạng, không cấp web quyền đọc raw log. Lần đầu bắt đầu từ cuối log để tránh gửi lại cảnh báo demo cũ. Bộ thu chỉ trích IP/thời gian/rule ID của từng giao dịch, dùng ID ổn định để retry không tính trùng. Log rotation và phần giao dịch viết dở có kiểm tra; cursor chỉ lưu inode/device/offset. Nút WAF trên dashboard phân biệt bộ nhận đã bật với việc thực sự nhận được sự kiện WAF. Nếu collector báo lỗi, kiểm tra timer, quyền và migration; không gửi raw log vào chat. Installer in đường dẫn rollback để gỡ phần kết nối IDS. Đây là IDS ứng dụng kết hợp log WAF, không phải cảm biến bắt gói mạng/IDS toàn hệ điều hành.
+
 ### Chống thử mật khẩu và spam OTP
 
 Sai mật khẩu 5 lần trong 15 phút thì tài khoản bắt buộc xác minh OTP email và CAPTCHA trước khi đặt mật khẩu mới. Trạng thái lưu trên server, không mất khi quay lại, tải trang, đổi trình duyệt/IP hay restart API. Chỉ đổi mật khẩu thành công hoặc admin mở khóa mới gỡ yêu cầu này. Gửi OTP cần CAPTCHA, chờ ít nhất 90 giây giữa hai email; xác minh mã cần CAPTCHA mới và tối đa 5 lượt thử trong cửa sổ giới hạn. Không tự gửi email chỉ vì ai đó nhập sai mật khẩu.

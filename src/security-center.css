@@ -1,0 +1,12 @@
+.security-center > .section-title h2, .security-center > h3 { display: flex; align-items: center; gap: 9px; }
+.security-health { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 22px 0; }
+.security-health article { display: flex; flex-direction: column; gap: 9px; padding: 20px; border: 1px solid #33363e; background: #1a1c21; border-radius: 9px; }
+.security-health svg { color: #ffa57e; }.security-health strong { font-size: 16px; }.security-health span { font-size: 11px; color: #a7abb6; }
+.security-policy { margin: 24px 0; }.security-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.security-form-grid > label { display: flex; flex-direction: column; gap: 8px; min-width: 0; white-space: normal; }.security-form-grid > .checkbox { flex-direction: row; align-items: center; }
+.security-form-grid > .checkbox input { width: 16px; min-width: 16px; flex: 0 0 16px; }
+.security-center .ids-state { display: block; margin-top: 7px; }.security-center .ids-state.open { color: #ffb29b; }.security-center .ids-state.reviewed { color: #98cbae; }
+.security-center .table-scroll { margin-bottom: 18px; }.security-center td code { overflow-wrap: anywhere; }.security-center details { margin: 8px 0 18px; }
+.password-expired-page { max-width: 700px; padding-top: 42px; padding-bottom: 50px; }.password-expired-page > svg { color: #ffa57e; margin-bottom: 10px; }
+.password-expired-page .member-password-form { margin: 25px 0; }.password-expired-page .member-password-form > div { margin-top: 14px; }
+@media(max-width: 700px) { .security-health, .security-form-grid { grid-template-columns: 1fr; }.security-center > .section-title { align-items: flex-start; flex-wrap: wrap; }.security-center h2 { font-size: 23px; } }

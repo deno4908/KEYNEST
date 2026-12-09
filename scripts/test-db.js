@@ -8,6 +8,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { pgcrypto } from "@electric-sql/pglite/contrib/pgcrypto";
 import { databaseSql, databaseStep } from './database-sql.js';
 import { testSupportEmailDb } from './test-support-email-db.js';
+import { testSecurityCenterDb } from './test-security-center-db.js';
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 const db = new PGlite({ extensions: { pgcrypto } });
@@ -2188,6 +2189,8 @@ try {
   }
   await testSupportEmailDb(db);
   pass('support alerts target active admins; warranty alerts follow only selected item owners; delivery uses current Auth email, deduplication, fenced leases, retries and service-only access');
+  await testSecurityCenterDb(db);
+  pass('password age follows Auth updates and session checks; IDS thresholds, deduplication, admin email cooldown, leases, recipient revocation and private grants');
   console.log(
     `${checks} PostgreSQL checks passed. Real multi-connection contention and hosted Supabase Auth still require integration testing.`,
   );

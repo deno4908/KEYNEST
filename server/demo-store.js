@@ -167,6 +167,7 @@ export class DemoStore {
       email,
       name,
       registration_name: normalizedName,
+        password_changed_at: new Date().toISOString(),
       role: "customer",
       balance: 0,
       password_hash: hashPassword(password),

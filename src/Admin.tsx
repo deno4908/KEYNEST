@@ -33,6 +33,8 @@ import { AdminCustomers } from "./AdminCustomers";
 import { AdminSellers } from "./Seller";
 import { AdminNotifications } from "./AdminNotifications";
 import { AdminCategories } from "./AdminCategories";
+import { AdminSecurity } from './AdminSecurity';
+import { ShieldCheck } from 'lucide-react';
 import { Bell } from "lucide-react";
 import { Search, RefreshCw } from "lucide-react";
 import { AdminOverview, needsStock } from "./AdminOverview";
@@ -108,6 +110,7 @@ export function Admin() {
         "coupons",
         "banners",
         "audit",
+        "security",
       ].includes(requestedTab)
         ? requestedTab
         : "overview",
@@ -217,6 +220,7 @@ export function Admin() {
             ["coupons", "Mã giảm giá", TicketIcon],
             ["banners", "Banner trang chủ", BarChart3],
             ["audit", "Nhật ký hoạt động", FileClock],
+            ["security", "Bảo mật & IDS", ShieldCheck],
           ].map(([id, label, Icon]) => {
             const I = Icon as typeof Package;
             return (
@@ -263,6 +267,7 @@ export function Admin() {
           ) : (
             <>
               {tab === "banners" && <BannerManager />}
+              {tab === "security" && <AdminSecurity />}
               {tab === "sellers" && <AdminSellers />}
               {tab === "categories" && (
                 <AdminCategories
