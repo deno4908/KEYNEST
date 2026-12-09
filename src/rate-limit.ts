@@ -9,6 +9,13 @@ export type RateLimitInfo = {
 let latest: RateLimitInfo | null = null;
 let sequence = 0;
 const listeners = new Set<() => void>();
+const messages: Record<string, string> = {
+  RATE_LIMITED: 'Bạn thao tác quá nhanh. Vui lòng chờ một chút rồi thử lại.',
+  RECOVERY_OTP_LOCKED: 'Luồng OTP đang tạm khóa do quá nhiều lần thử. Vui lòng chờ hết thời gian hoặc liên hệ hỗ trợ.',
+  RECOVERY_SEND_COOLDOWN: 'Vui lòng chờ 90 giây trước khi yêu cầu email mới.',
+  LOGIN_BUSY: 'Một lượt đăng nhập đang được kiểm tra. Vui lòng chờ rồi thử lại.',
+  PASSWORD_RECOVERY_REQUIRED: 'Bạn đã nhập sai nhiều lần. Hãy xác minh OTP email và CAPTCHA để đặt mật khẩu mới.',
+};
 export const getRateLimit = () => latest;
 export function subscribeRateLimit(listener: () => void) {
   listeners.add(listener);
@@ -38,8 +45,9 @@ export function reportRateLimit(response: Response, body: unknown, path: string)
   const waits = [seconds(data.retry_after), headerSeconds].filter((value): value is number => value !== undefined);
   const retryAfter = waits.length ? Math.max(...waits) : undefined;
   const code = typeof data.code === 'string' ? data.code : 'RATE_LIMITED';
-  const message = typeof data.error === 'string' && data.error.trim() && code !== 'RATE_LIMITED'
-    ? data.error.trim().slice(0, 300) : 'Bạn thao tác quá nhanh. Vui lòng chờ một chút rồi thử lại.';
+  // Older proxies/providers may return unaccented Vietnamese or English.
+  // Keep display copy local while preserving the server's code and cooldown.
+  const message = Object.hasOwn(messages, code) ? messages[code] : messages.RATE_LIMITED;
   const info: RateLimitInfo = { id: ++sequence, path, message, retryAfter,
     retryAt: retryAfter === undefined ? undefined : now + retryAfter * 1000 };
   // This response opens the dedicated email-recovery flow in AuthModal.

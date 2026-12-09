@@ -71,7 +71,8 @@ test('login recovery errors retain their code/cooldown, do not refresh/replay, a
   });
   const { post, ApiError } = await client();
   await assert.rejects(post('/auth/login-recovery/verify', { challenge: 'secret', code: '123456' }),
-    error => error instanceof ApiError && error.code === 'RECOVERY_OTP_LOCKED' && error.retryAfter === 31536000);
+    error => error instanceof ApiError && error.code === 'RECOVERY_OTP_LOCKED' && error.retryAfter === 31536000
+      && error.message === 'Luồng OTP đang tạm khóa do quá nhiều lần thử. Vui lòng chờ hết thời gian hoặc liên hệ hỗ trợ.');
   assert.deepEqual(calls, ['/api/auth/login-recovery/verify']);
 });
 
@@ -217,11 +218,12 @@ test('Retry-After supports HTTP dates, preserves business codes and uses the lon
   const now = Date.parse('2026-12-09T06:00:00Z');
   t.mock.method(Date, 'now', () => now);
   t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({
-    error: 'Tạm khóa gửi OTP.', code: 'RECOVERY_OTP_LOCKED', retry_after: 20,
+    error: 'Tam khoa gui OTP.', code: 'RECOVERY_OTP_LOCKED', retry_after: 20,
   }), { status: 429, headers: { 'Retry-After': new Date(now + 30000).toUTCString() } }));
   const { post, getRateLimit } = await client();
   await assert.rejects(post('/auth/login-recovery/send', {}), error =>
-    error.code === 'RECOVERY_OTP_LOCKED' && error.retryAfter === 30 && error.message === 'Tạm khóa gửi OTP.');
+    error.code === 'RECOVERY_OTP_LOCKED' && error.retryAfter === 30
+      && error.message === 'Luồng OTP đang tạm khóa do quá nhiều lần thử. Vui lòng chờ hết thời gian hoặc liên hệ hỗ trợ.');
   assert.equal(getRateLimit().retryAt, now + 30000);
 });
 

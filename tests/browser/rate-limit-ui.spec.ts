@@ -53,9 +53,10 @@ test('a burst of limited writes produces one notice and preserves the longer ser
   expect(attempts).toBe(5);
 });
 
-test('rate-limited password key shows a readable notice above the login form without a fabricated wait', async ({ page }) => {
+test('legacy unaccented proxy errors show accented Vietnamese in both the notice and login form', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 });
-  await page.route('**/api/auth/password-key', route => route.fulfill({ status: 429, contentType: 'text/html', body: '<h1>Too many requests</h1>' }));
+  await page.route('**/api/auth/password-key', route => route.fulfill({ status: 429,
+    json: { code: 'RATE_LIMITED', error: 'Ban thao tac qua nhanh. Vui long thu lai sau.' } }));
   await page.goto('/');
   await page.getByRole('button', { name: 'Đăng nhập', exact: true }).first().click();
   const dialog = page.locator('.auth-dialog');
@@ -68,6 +69,8 @@ test('rate-limited password key shows a readable notice above the login form wit
   await expect(notice.getByRole('timer')).toHaveCount(0);
   await expect(dialog.getByRole('alert')).toContainText('Bạn thao tác quá nhanh');
   await expect(dialog.getByRole('alert')).not.toContainText('JSON');
+  await expect(notice).not.toContainText('Ban thao tac');
+  await expect(dialog.getByRole('alert')).not.toContainText('Vui long');
   expect(await notice.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
 });
 
