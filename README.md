@@ -192,6 +192,12 @@ Bảng nghiệp vụ có RLS và giới hạn quyền trực tiếp `anon`/`auth
 
 Supabase Auth xác minh email/mật khẩu và Google/Discord. Cookie xác thực dùng `HttpOnly`, `SameSite=Lax`, `Secure` ở production; access token có thể giữ trong bộ nhớ ứng dụng. Quyền nghiệp vụ lấy từ profile/phiên server; kiểm tra khóa tài khoản, thu hồi phiên, MFA và OTP admin cho thao tác cần bảo vệ.
 
+Cookie `kn_refresh` được mã hóa AES-256-GCM, có nonce ngẫu nhiên, hạn dùng và ràng buộc user/phiên Auth. Khóa dẫn xuất riêng từ `INVENTORY_ENCRYPTION_KEY`, tách khỏi cookie OAuth/admin. Refresh giải mã ở server, xoay cookie sau khi Auth chấp nhận cùng phiên; không chấp nhận cookie plaintext cũ. Sau khi nâng cấp, người đang giữ cookie cũ cần đăng nhập lại một lần. Không thay khóa mã hóa đang dùng để triển khai thay đổi này.
+
+**Trước khi triển khai**, chạy thêm [064_confirmed_logout.sql](supabase/migrations/064_confirmed_logout.sql) sau bước 063. Logout dùng RPC riêng để thu hồi đúng phiên ứng dụng, xóa phiên Auth và refresh token trong cùng transaction; giữ nguyên thiết bị khác. Chỉ xóa cookie/báo thành công khi RPC xác nhận. Kết nối lỗi hoặc thiếu migration trả 503 `LOGOUT_UNCONFIRMED`, giữ cookie để thử lại. Cookie đã xác thực vẫn cho phép thu hồi khi dịch vụ Auth tạm lỗi, miễn database hoạt động. Header-only/phiên cũ phải xác minh bearer với Auth trước. Access JWT đã cấp vẫn có thời hạn riêng; API KEYNEST kiểm tra phiên server và từ chối phiên đã thu hồi, không cam kết mọi dịch vụ ngoài ứng dụng vô hiệu hóa JWT ngay lập tức.
+
+Lỗi database được chuyển thành thông báo chung. Riêng `P0001` chỉ được hiển thị khi khớp chính xác danh sách thông báo nghiệp vụ đã duyệt trong [database-errors.js](server/database-errors.js); thông báo mới, nội dung nối thêm, tên bảng/constraint, chi tiết và gợi ý SQL không được gửi ra client.
+
 Đăng ký email tạo tài khoản **chưa xác minh**, gửi mã Confirm signup và chỉ cấp phiên sau khi nhập đúng mã. API riêng tư/refresh từ chối user chưa xác minh, kể cả token do Auth cấp trực tiếp. Email gửi lỗi có thể gửi lại từ cửa sổ xác minh; đăng nhập email chưa xác minh cũng mở lại bước này. Bật **Confirm email** trong Supabase Authentication → Providers → Email và cài mẫu Confirm signup bên dưới trước khi triển khai luồng này. Tài khoản đã được xác minh trước đó được giữ nguyên.
 
 Gửi lại mã đăng ký có giới hạn theo email; xác minh đăng ký tối đa 5 lượt trong cửa sổ 2 phút theo tài khoản, dùng claim DB chung nên đổi IP/trình duyệt hoặc gửi lại mã không tạo ngân sách thử riêng. CAPTCHA áp dụng cho cả gửi lại và xác minh khi đã bật tại website.

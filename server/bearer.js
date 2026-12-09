@@ -1,5 +1,5 @@
 import { AppError } from './security.js';
-export const sessionMaxAge = 7 * 86400000;
+export { sessionMaxAge } from './refresh-cookies.js';
 
 export function bearerToken(req) {
   const value = req.headers.authorization;
@@ -17,9 +17,10 @@ export async function verifyBearer(req, client) {
   return { token, user: data.user };
 }
 
-export function sendSession(res, session, cookieOptions) {
+export function sendSession(res, session, cookieOptions, refreshCookies) {
+  const sealed = refreshCookies.encode(session);
   res.clearCookie('kn_access', { ...cookieOptions, maxAge: undefined });
-  res.cookie('kn_refresh', session.refresh_token, cookieOptions);
+  res.cookie('kn_refresh', sealed, cookieOptions);
   res.setHeader('X-Access-Token', session.access_token);
   res.setHeader('Cache-Control', 'no-store');
 }

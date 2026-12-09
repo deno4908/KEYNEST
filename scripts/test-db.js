@@ -10,6 +10,7 @@ import { databaseSql, databaseStep } from './database-sql.js';
 import { testSupportEmailDb } from './test-support-email-db.js';
 import { testSecurityCenterDb } from './test-security-center-db.js';
 import { testIpAccessDb } from './test-ip-access-db.js';
+import { testLogoutDb } from './test-logout-db.js';
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 const db = new PGlite({ extensions: { pgcrypto } });
@@ -2192,6 +2193,8 @@ try {
   pass('support alerts target active admins; warranty alerts follow only selected item owners; delivery uses current Auth email, deduplication, fenced leases, retries and service-only access');
   await testSecurityCenterDb(db);
   await testIpAccessDb(db);
+  await testLogoutDb(db);
+  pass('logout atomically revokes one device and its refresh tokens, works for untracked/suspended sessions, retries safely and stays service-only');
   pass('manual IP ban authorization, expiry, unban, audit and private grants');
   pass('password age follows Auth updates and session checks; IDS thresholds, deduplication, admin email cooldown, leases, recipient revocation and private grants');
   console.log(

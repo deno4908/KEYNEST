@@ -1,5 +1,6 @@
 import test from "node:test";
 import { sendSession } from '../server/bearer.js';
+import { createRefreshCookies } from '../server/refresh-cookies.js';
 import assert from "node:assert/strict";
 import express from "express";
 import { mfaRouter, needsMfa } from "../server/mfa.js";
@@ -15,7 +16,7 @@ const pending = {
   factor_type: "totp",
 };
 const token = (aal) =>
-  `header.${Buffer.from(JSON.stringify({ aal })).toString("base64url")}.signature`;
+  `header.${Buffer.from(JSON.stringify({ aal, sub: '11111111-1111-4111-8111-111111111111', session_id: '33333333-3333-4333-8333-333333333333' })).toString("base64url")}.signature`;
 test("MFA requires an elevated verified token only for opted-in users", () => {
   assert.equal(needsMfa({ factors: [] }, token("aal1")), false);
   assert.equal(needsMfa({ factors: [pending] }, token("aal1")), false);
@@ -26,6 +27,7 @@ test("MFA requires an elevated verified token only for opted-in users", () => {
 test("MFA routes bind factors to user, reject enrollment bypass and verify before removal", async (t) => {
   const calls = [];
   let rejectCode = false;
+  const refreshCookies = createRefreshCookies('b'.repeat(64));
   const app = express();
   app.use(express.json());
   app.use(
@@ -42,7 +44,7 @@ test("MFA routes bind factors to user, reject enrollment bypass and verify befor
       },
       limiter: () => (req, res, next) => next(),
       setAuth(res, session) {
-        sendSession(res, session, { httpOnly: true, path: '/api' });
+        sendSession(res, session, { httpOnly: true, path: '/api' }, refreshCookies);
       },
       fetcher: async (url, opts) => {
         calls.push({ path: url.pathname, ...opts });
@@ -112,6 +114,7 @@ test("MFA routes bind factors to user, reject enrollment bypass and verify befor
   });
   assert.equal(result.status, 200);
   assert.match(result.headers.get("set-cookie"), /HttpOnly/);
+  assert.ok(!result.headers.get('set-cookie').includes('kn_refresh=refresh;'));
   assert.equal(result.headers.get('X-Access-Token'), token('aal2'));
   assert.equal(calls.at(-1).method, "DELETE");
   assert.equal(calls.at(-1).headers.Authorization, `Bearer ${token("aal2")}`);

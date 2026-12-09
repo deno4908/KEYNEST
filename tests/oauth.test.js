@@ -1,5 +1,6 @@
 import test from "node:test";
 import { sendSession } from '../server/bearer.js';
+import { createRefreshCookies } from '../server/refresh-cookies.js';
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import express from "express";
@@ -23,6 +24,8 @@ test("OAuth uses browser-bound PKCE, rejects invalid callbacks and keeps tokens 
     .update("keynest/oauth/v1")
     .digest("hex");
   const uid = randomUUID();
+  const access = `h.${Buffer.from(JSON.stringify({ sub: uid, session_id: randomUUID() })).toString('base64url')}.s`;
+  const refreshCookies = createRefreshCookies(config.encryption);
   let exchanges = 0;
   let expectedChallenge = "";
   const receipts = [];
@@ -53,7 +56,7 @@ test("OAuth uses browser-bound PKCE, rejects invalid callbacks and keeps tokens 
         audit: async (...args) => { if (receiptFailure) throw new Error('unavailable'); receipts.push(args); },
       },
       setAuth: (res, session) => {
-        sendSession(res, session, { httpOnly: true, path: '/api', sameSite: 'lax' });
+        sendSession(res, session, { httpOnly: true, path: '/api', sameSite: 'lax' }, refreshCookies);
       },
       fetcher: async (url, options) => {
         exchanges++;
@@ -74,7 +77,7 @@ test("OAuth uses browser-bound PKCE, rejects invalid callbacks and keeps tokens 
           return new Response("{}", { status: 400 });
         used.add(body.auth_code);
         return Response.json({
-          access_token: "private-access-token",
+          access_token: access,
           refresh_token: "private-refresh-token",
           user: { id: uid },
         });
@@ -156,7 +159,10 @@ test("OAuth uses browser-bound PKCE, rejects invalid callbacks and keeps tokens 
   const good = await callback("?code=valid-code", flow.cookie);
   assert.equal(good.status, 303);
   assert.equal(good.headers.get("location"), `${config.origin}/account?welcome=google`);
-  assert.equal(good.headers.get('X-Access-Token'), 'private-access-token');
+  assert.equal(good.headers.get('X-Access-Token'), access);
+  const refresh = good.headers.getSetCookie().find(c => c.startsWith('kn_refresh='));
+  assert.ok(!refresh.includes('private-refresh-token'));
+  assert.equal(refreshCookies.read(decodeURIComponent(refresh.split(';')[0].slice('kn_refresh='.length))).token, 'private-refresh-token');
   assert.doesNotMatch(good.headers.get('set-cookie'), /kn_access=private-access-token/);
   assert.equal(good.headers.get("referrer-policy"), "no-referrer");
   assert.equal(receipts.length, 1);
@@ -193,7 +199,7 @@ test("OAuth uses browser-bound PKCE, rejects invalid callbacks and keeps tokens 
     used.clear();
     const signedIn = await callback('?code=valid-code', cookie);
     assert.equal(signedIn.headers.get('location'), `${config.origin}/account?welcome=${provider}`);
-    assert.equal(signedIn.headers.get('X-Access-Token'), 'private-access-token');
+    assert.equal(signedIn.headers.get('X-Access-Token'), access);
     assert.equal(receipts.length, 1);
   }
   config.oauthProviders.discord = false;

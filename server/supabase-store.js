@@ -4,6 +4,7 @@ import { productImages } from "../shared/product-images.js";
 import { sellerPublic } from './seller-accounting.js';
 import { AppError, encrypt, decrypt, digest } from "./security.js";
 import { createMaintenanceBudget } from './read-budget.js';
+import { databaseError } from './database-errors.js';
 export const makeAuthClient = ({ timeoutMs } = {}) =>
   createClient(config.url, config.anon, {
     ...(timeoutMs ? { global: { fetch: (url, options) => fetch(url, { ...options, signal: AbortSignal.timeout(timeoutMs) }) } } : {}),
@@ -24,14 +25,7 @@ export class SupabaseStore {
     const { data, error } = await q;
     if (error) {
       console.error("Database operation failed:", error.code);
-      throw new AppError(
-        error.code === "P0001"
-          ? error.message
-          : error.code === "23505"
-            ? "Dữ liệu trùng lặp."
-            : "Không thể xử lý dữ liệu.",
-        error.code === "23505" ? 409 : 400,
-      );
+      throw databaseError(error);
     }
     return data;
   }

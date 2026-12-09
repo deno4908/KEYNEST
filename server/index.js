@@ -1,4 +1,6 @@
 import { sessionRefreshHandler } from './session-refresh.js';
+import { sessionLogoutHandler } from './session-logout.js';
+import { createRefreshCookies } from './refresh-cookies.js';
 import express from "express";
 import { createServer as createHttpServer } from 'node:http';
 import { createChatLive } from './chat-live.js';
@@ -202,8 +204,9 @@ const cookieOpts = {
   path: "/api",
   maxAge: sessionMaxAge,
 };
+const refreshCookies = createRefreshCookies(config.encryption);
 function setAuth(res, s) {
-  sendSession(res, s, cookieOpts);
+  sendSession(res, s, cookieOpts, refreshCookies);
 }
 const verifyCaptcha = captchaGuard(config.captcha);
 app.post(['/api/auth/login', '/api/auth/register', '/api/auth/registration/resend', '/api/auth/registration/verify', '/api/auth/forgot'], verifyCaptcha);
@@ -239,7 +242,7 @@ const adminOtp = createAdminOtp({ config, makeAuthClient });
 const loginProtection = createLoginProtection({ config, store });
 const passwordRecovery = createPasswordRecovery({ config, makeAuthClient, store, loginProtection });
 app.use('/api/auth/login-recovery', loginRecoveryRouter({ config, recovery: passwordRecovery }));
-app.post('/api/auth/refresh', sessionRefreshHandler({ config, makeAuthClient, store, operations, adminOtp, setAuth, clearAuth }));
+app.post('/api/auth/refresh', sessionRefreshHandler({ config, makeAuthClient, store, operations, adminOtp, setAuth, clearAuth, refreshCookies }));
 const authorized = Symbol('authorized-request');
 const auth = async (req, res, next) => {
   try {
@@ -765,23 +768,7 @@ app.patch("/api/me", auth, async (req, res) =>
     ),
   ),
 );
-app.post("/api/auth/logout", async (req, res) => {
-  if (config.mode === "demo") {
-    store.db.sessions = store.db.sessions.filter(
-      (s) => !safeEqual(s.token, digest(req.cookies.kn_session || "")),
-    );
-    store.save();
-  } else if (bearerToken(req) && req.cookies.kn_refresh) {
-    const client = makeAuthClient();
-    const { error } = await client.auth.setSession({
-      access_token: bearerToken(req),
-      refresh_token: req.cookies.kn_refresh,
-    });
-    if (!error) await client.auth.signOut({ scope: "local" });
-  }
-  clearAuth(res);
-  res.json({ ok: true });
-});
+app.post('/api/auth/logout', sessionLogoutHandler({ config, store, makeAuthClient, refreshCookies, clearAuth }));
 app.get("/api/orders", auth, async (req, res) =>
   res.json(await Promise.all((await store.orders(req.user.id)).map(orderInfo))),
 );
