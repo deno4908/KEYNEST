@@ -1,5 +1,5 @@
 import { accountLegal } from '../helpers/legal.js';
-import { test, expect } from "@playwright/test";
+import { test, expect } from "../helpers/demo-browser";
 
 const headers = { Origin: "http://127.0.0.1:5173", "X-App-Request": "keynest" };
 
@@ -48,6 +48,10 @@ test("checkout waits for queued cart saves and consumes the account cart without
   await page.goto("/cart");
   await expect(page.locator(".cart-item")).toHaveCount(1);
   await page.getByRole("button", { name: "Tăng", exact: true }).click();
+  // Confirm the updated quantity before accepting its terms; add() first
+  // checks stock, and a later cart change correctly clears earlier consent.
+  await expect(page.locator(".cart-item .quantity span")).toHaveText("2");
+  await expect(page.getByRole("button", { name: "Tăng", exact: true })).toBeEnabled();
   await page.getByRole('checkbox', { name: /Tôi đã kiểm tra sản phẩm/ }).check();
   await page.getByRole("button", { name: "Đặt hàng & thanh toán", exact: true }).click();
   await expect(page).toHaveURL(/\/orders$/);

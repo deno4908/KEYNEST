@@ -5,6 +5,7 @@ import { sellerPublic } from './seller-accounting.js';
 import { AppError, encrypt, decrypt, digest } from "./security.js";
 import { createMaintenanceBudget } from './read-budget.js';
 import { databaseError } from './database-errors.js';
+import { couponHostIp, couponIpQuery } from './coupon-ip.js';
 export const makeAuthClient = ({ timeoutMs } = {}) =>
   createClient(config.url, config.anon, {
     ...(timeoutMs ? { global: { fetch: (url, options) => fetch(url, { ...options, signal: AbortSignal.timeout(timeoutMs) }) } } : {}),
@@ -150,14 +151,15 @@ export class SupabaseStore {
       .select(details ? '*,route:payment_routes(*)' : 'id,status,expires_at')
       .eq('user_id', uid).eq('id', id).maybeSingle());
   }
-  async createOrder(uid, payload, idempotency) {
-    const id = await this.query(
-      this.client.rpc("create_order", {
+  async createOrder(uid, payload, idempotency, ip) {
+    const parameters = {
         p_user: uid,
         p_payload: payload,
         p_idempotency: idempotency,
-      }),
-    );
+    };
+    const id = payload.coupon
+      ? await couponIpQuery(this, 'create_order_with_ip', { ...parameters, p_ip: couponHostIp(ip) })
+      : await this.query(this.client.rpc('create_order', parameters));
     return (await this.orders(uid, false, id))[0];
   }
   async createTopup(uid, amount) {
@@ -560,15 +562,14 @@ export class SupabaseStore {
             c.used_count + c.reserved_count < c.total_limit),
       );
   }
-  async quoteCoupon(uid, code, items) {
+  async quoteCoupon(uid, code, items, ip) {
     await this.expire({ force: true });
-    return this.query(
-      this.client.rpc("quote_coupon", {
+    return couponIpQuery(this, 'quote_coupon_with_ip', {
         p_user: uid,
         p_code: code,
         p_items: items,
-      }),
-    );
+        p_ip: couponHostIp(ip),
+    });
   }
   async saveCoupon(data) {
     if (data.product_ids?.length) {

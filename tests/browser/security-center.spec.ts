@@ -488,6 +488,51 @@ test("expired password requires change before restoring account pages, retains i
   expect(changes).toBe(2);
 });
 
+test("saving zero days immediately opens password change for the admin and rotation clears the prompt", async ({ page }) => {
+  const user = await fixture(page, true);
+  const settings = { password_expiry_enabled: true, password_max_age_days: 1, ids_email_enabled: true,
+    ids_threshold: 20, ids_window_seconds: 300, ids_email_cooldown_minutes: 60 };
+  let saves = 0, changes = 0;
+  await page.route('**/api/admin/security**', route => {
+    if (route.request().method() === 'PUT') {
+      Object.assign(settings, route.request().postDataJSON());
+      user.password_expired = settings.password_expiry_enabled && settings.password_max_age_days === 0;
+      saves++;
+      return route.fulfill({ json: { ok: true } });
+    }
+    return route.fulfill({ json: { settings, incidents: [], total: 0, page: 1, alerts: [], events: [],
+      mail_configured: false, demo: true, collector: { pending: 0, dropped: 0, last_flush: null,
+        unavailable: false, waf_connected: false, socket_enabled: false } } });
+  });
+  await page.route('**/api/me/password', route => {
+    changes++;
+    user.password_expired = false;
+    user.password_expires_at = null;
+    return route.fulfill({ json: { message: 'Đã cập nhật mật khẩu.' } });
+  });
+  await page.goto('/admin?tab=security');
+  const security = page.locator('.security-center');
+  await security.getByRole('button', { name: 'Chính sách', exact: true }).click();
+  const age = page.getByLabel('Hạn mật khẩu (ngày)');
+  await expect(age).toHaveAttribute('min', '0');
+  await age.fill('0');
+  await expect(page.getByText('0: yêu cầu đổi ngay một lần.', { exact: false })).toBeVisible();
+  expect(saves).toBe(0);
+  await page.getByRole('button', { name: 'Lưu chính sách', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Đã đến lúc đổi mật khẩu' })).toBeVisible();
+  expect(saves).toBe(1);
+  const form = page.getByRole('form', { name: 'Đổi mật khẩu' });
+  await form.getByLabel('Mật khẩu hiện tại', { exact: true }).fill('CurrentPassword123!');
+  await form.getByLabel('Mật khẩu mới', { exact: true }).fill('ChangedPassword123!');
+  await form.getByLabel('Nhập lại mật khẩu mới', { exact: true }).fill('ChangedPassword123!');
+  await form.getByRole('button', { name: 'Cập nhật mật khẩu', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Trung tâm bảo mật' })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Trung tâm bảo mật' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Đã đến lúc đổi mật khẩu' })).toHaveCount(0);
+  expect(changes).toBe(1);
+});
+
 test("admin dashboard shows reasons and mail status, saves age settings and reviews an IP on mobile", async ({
   page,
 }) => {

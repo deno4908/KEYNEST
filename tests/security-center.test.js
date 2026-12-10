@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { createSecurityCenter, canonicalIp, idsEventInput } from '../server/security-center.js';
+import { createSecurityCenter, canonicalIp, idsEventInput, securitySettingsInput } from '../server/security-center.js';
 import { demoPasswordPolicy, applyPasswordPolicy } from '../server/password-expiry.js';
 import { createSecurityEmailWorker, renderSecurityAlert } from '../server/security-alerts.js';
 
@@ -23,6 +23,29 @@ test('password expiry uses activation grace, days, current password timestamp an
   store.db.security_settings.password_activated_at = ago;
   store.db.security_settings.password_max_age_days = 3;
   assert.equal(demoPasswordPolicy(store, 'u', now).expired, false);
+});
+
+test('zero days expires the old password once, clears its deadline after rotation and preserves OAuth exemption', () => {
+  const activated = Date.now(), stamp = new Date(activated).toISOString();
+  const store = { db: { users: [{ id: 'u', password_changed_at: stamp }], security_settings: {
+    password_expiry_enabled: true, password_max_age_days: 0, password_activated_at: stamp,
+    ids_email_enabled: true, ids_threshold: 20, ids_window_seconds: 300, ids_email_cooldown_minutes: 60 } } };
+  const { password_activated_at, ...settings } = store.db.security_settings;
+  assert.equal(securitySettingsInput.safeParse(settings).success, true);
+  for (const days of [-1, 366, 0.5])
+    assert.equal(securitySettingsInput.safeParse({ ...settings, password_max_age_days: days }).success, false);
+  const immediate = demoPasswordPolicy(store, 'u', activated);
+  assert.equal(immediate.expired, true); assert.equal(immediate.expires_at, stamp);
+  const oauth = `header.${Buffer.from(JSON.stringify({ amr: [{ method: 'oauth' }] })).toString('base64url')}.signature`;
+  const social = { user: { id: 'u' }, authToken: oauth, passwordPolicy: immediate, method: 'GET', originalUrl: '/api/orders' };
+  applyPasswordPolicy(social);
+  assert.equal(social.user.password_expired, false); assert.equal(social.user.password_expires_at, null);
+  store.db.security_settings.password_expiry_enabled = false;
+  assert.equal(demoPasswordPolicy(store, 'u', activated).expired, false);
+  store.db.security_settings.password_expiry_enabled = true;
+  store.db.users[0].password_changed_at = new Date(activated + 1).toISOString();
+  const rotated = demoPasswordPolicy(store, 'u', activated + 86400000);
+  assert.equal(rotated.expired, false); assert.equal(rotated.expires_at, null);
 });
 
 test('IDS aggregates safe metadata, ignores spoofed headers, bounds IP cardinality, and deduplicates retry snapshots', async () => {

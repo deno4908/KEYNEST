@@ -36,6 +36,8 @@ KEYNEST là website bán game key, gift card, gói nạp game và sản phẩm/d
 
 **Đơn và kho.** Giá, coupon, phí và tồn kho tính trên server. Đặt hàng có khóa chống xử lý trùng; checkout cập nhật giỏ theo lượng đã mua. Đơn chuyển khoản giữ kho 15 phút; hủy/hết hạn nhả phần chưa giao. Mã hàng và nội dung giao mã hóa AES-256-GCM. Hỗ trợ mã riêng, mã dùng chung không giới hạn và giao thủ công cho dịch vụ cần UID/server/thông tin khách. Key đã giao không tự nhập lại kho khi hoàn tiền.
 
+**Mã giảm giá.** Mỗi mã tối đa một lượt đang giữ/đã dùng trên mỗi IP, áp dụng chung cho các tài khoản có cùng IP. Đơn chờ thanh toán giữ lượt; hủy/hết hạn trả lượt; hoàn tiền vẫn tính đã dùng. Xem trước mã không giữ lượt và gửi lại cùng khóa chống trùng không trừ thêm lượt. Hạn mức tổng và mỗi tài khoản do admin đặt vẫn áp dụng. IP do backend xác định; nhiều người chung mạng có thể chung lượt, còn đổi IP/VPN không chứng minh đó là người khác. Lượt cũ chưa ghi IP không được gán IP suy đoán. Xem cách triển khai và kiểm chứng tại mục 30 của [tài liệu bảo mật](deploy/security-evidence.md).
+
 **Đặt trước và bảo hành.** Điều kiện gói, ngày giao dự kiến, bảo hành và chấp thuận được lưu theo giao dịch. Bảo hành tính từ thời điểm giao tương ứng. Khách xem đơn, dữ liệu nhận hàng và tải thông tin giao dịch. Email biên nhận tùy chọn qua Brevo có hàng đợi, lease và thử lại khi lỗi.
 
 **Ví.** Số dư mua hàng nội bộ, có lịch sử nạp/mua/hoàn/đối soát. Mã thanh toán, tài khoản nhận, số tiền và sự kiện nhà cung cấp được kiểm tra để tránh ghi nhận trùng. Hoàn từng sản phẩm chỉ thu hồi thu nhập tương ứng. Ghi nhận hoàn ngoài hoặc duyệt rút tiền không tự chuyển khoản ngân hàng.
@@ -147,6 +149,8 @@ Xem trước tệp rồi chạy phần nâng cấp cần thiết trong SQL Edito
 
 SQL trích xuất tạm không đưa lên GitHub. Pipeline không tự chạy SQL trên Supabase thật.
 
+**Nâng cấp giới hạn IP cho mã giảm giá:** áp dụng [067_coupon_ip_limits.sql](supabase/migrations/067_coupon_ip_limits.sql) trên self-host bằng `supabase_admin`, sau khi đã có 066 và có bản sao lưu. Phối hợp với bản release có `create_order_with_ip`/`quote_coupon_with_ip`: migration chặn checkout cũ dùng mã nếu thiếu IP, nên bật bảo trì khi cập nhật database và web, rồi kiểm tra trước khi mở lại. Không chạy lại bản gộp hay các công cụ chuyển Cloud. Kiểm tra bằng hai tài khoản test cùng mạng: cùng mã bị từ chối sau khi một tài khoản giữ lượt; hủy đơn sẽ trả lượt. Đơn không dùng mã tiếp tục có đường gọi tương thích. Đây là thay đổi mã/schema; chỉ ghi là đang bảo vệ production sau khi xác nhận đúng migration và release trên VPS.
+
 ### Nhóm dữ liệu và quyền
 
 | Nhóm | Nội dung |
@@ -188,7 +192,7 @@ Bảng nghiệp vụ có RLS và giới hạn quyền trực tiếp `anon`/`auth
 <a id="authentication"></a>
 ## Đăng nhập, email và bảo mật
 
-[Bảng 15 lớp bảo mật và cách kiểm chứng](deploy/security-evidence.txt) gồm lệnh xem cấu hình đã lọc trên VPS, test hành vi và kết quả mong đợi. Bộ thu chỉ đọc [security-evidence.py](scripts/security-evidence.py) xuất quyền DB, cổng mạng, trạng thái dịch vụ và thống kê hàng đợi; không xuất nội dung `.env`, cookie, token, mật khẩu hay dữ liệu đơn hàng. Cần đối chiếu cấu hình thực tế với test, không suy ra một tính năng đã bật chỉ từ mã nguồn.
+[Bảng 30 nhóm bảo mật và cách kiểm chứng](deploy/security-evidence.md) gồm CAPTCHA, lọc email tạm qua DB/API, mã hóa mật khẩu frontend, lý do giảm nguy cơ SQL injection/XSS, mã giảm giá theo IP, các lớp backend/server, link repo đang dùng, lệnh xem cấu hình đã lọc trên VPS và test hành vi. Bộ thu chỉ đọc [security-evidence.py](scripts/security-evidence.py) xuất quyền DB, cổng mạng, trạng thái dịch vụ và thống kê hàng đợi; không xuất nội dung `.env`, cookie, token, mật khẩu hay dữ liệu đơn hàng. Cần đối chiếu cấu hình thực tế với test, không suy ra một tính năng đã bật chỉ từ mã nguồn.
 
 Bước [065_future_object_privileges.sql](supabase/migrations/065_future_object_privileges.sql) cần chạy bằng `supabase_admin` trên self-host, không dùng role SQL Editor thiếu quyền. Nó siết quyền mặc định của đối tượng tạo mới; các quyền bảng/hàm/sequence hiện tại được giữ nguyên. Quyền thực thi browser của hàm tạo mới phải được cấp rõ ràng; thay đổi mặc định hàm của hai owner áp dụng cả ngoài schema `public`.
 
@@ -238,7 +242,9 @@ update public.ip_bans set revoked_at=now() where ip='IP_CAN_BO_CHAN'::inet and r
 
 Áp dụng [061_security_center.sql](supabase/migrations/061_security_center.sql), sau đó [062_ids_nginx_rate_limits.sql](supabase/migrations/062_ids_nginx_rate_limits.sql), rồi mở **Admin → Bảo mật & IDS**. Đã chạy 061 thì chỉ chạy thêm 062. Bản code vẫn phục vụ web khi chưa có bước 061; dashboard báo cần migration và hạn mật khẩu chỉ bắt đầu khi schema mới được áp dụng. Bước 062 cho phép nguồn Nginx, giữ điểm và chính sách hiện có. Không chạy lại toàn bộ database.sql trên database đã có dữ liệu.
 
-Mật khẩu đăng nhập bằng email mặc định hết hạn sau **1 ngày**. Admin chỉnh từ 1 đến 365 ngày hoặc tắt yêu cầu định kỳ. Tài khoản đã có khi cài migration được một khoảng thời gian đầy đủ từ lúc bật chính sách; tài khoản mới tính từ lúc tạo mật khẩu. Đổi hoặc reset mật khẩu trong Auth cập nhật thời gian bằng trigger, kể cả khi thực hiện ngoài giao diện web. Thay metadata hay đăng nhập lại không gia hạn mật khẩu. Phiên Google/Discord được miễn theo phương thức trong token đã xác minh. Khi hết hạn, API chặn các nghiệp vụ, cho phép xem trạng thái, xác minh MFA/admin OTP, đăng xuất và đổi mật khẩu. Luồng đổi mật khẩu vẫn cần mật khẩu hiện tại, chặn dùng lại trong 30 ngày, và thu hồi phiên cũ.
+Mật khẩu đăng nhập bằng email mặc định hết hạn sau **1 ngày**. Admin chỉnh từ 1 đến 365 ngày hoặc tắt yêu cầu định kỳ. Với [068_immediate_password_change.sql](supabase/migrations/068_immediate_password_change.sql), đặt **0 ngày** rồi lưu khi chính sách bật sẽ yêu cầu đổi mật khẩu ngay một lần, kể cả admin đang lưu; API kiểm tra ở request tiếp theo. Đổi thành công sẽ hết yêu cầu, không lặp vô hạn dù cấu hình vẫn là 0. Lưu lại cài đặt IDS không bắt đổi thêm; muốn bắt đổi một đợt mới khi vẫn đang là 0, tắt và lưu rồi bật lại và lưu. Tài khoản mới tạo mật khẩu sau lần kích hoạt không bị bắt đổi ngay lần nữa. Áp dụng 068 bằng `supabase_admin` trên self-host trước khi triển khai giao diện cho nhập 0; không chạy lại bản gộp.
+
+Với thời hạn 1–365 ngày, tài khoản đã có khi cài migration được một khoảng thời gian đầy đủ từ lúc bật chính sách; tài khoản mới tính từ lúc tạo mật khẩu. Đổi hoặc reset mật khẩu trong Auth cập nhật thời gian bằng trigger, kể cả khi thực hiện ngoài giao diện web. Thay metadata hay đăng nhập lại không gia hạn mật khẩu. Phiên Google/Discord được miễn theo phương thức trong token đã xác minh. Khi hết hạn, API chặn các nghiệp vụ, cho phép xem trạng thái, xác minh MFA/admin OTP, đăng xuất và đổi mật khẩu. Luồng đổi mật khẩu vẫn cần mật khẩu hiện tại, chặn dùng lại trong 30 ngày, và thu hồi phiên cũ.
 
 IDS của ứng dụng gộp dấu hiệu theo IP: đăng nhập sai, CAPTCHA bị từ chối, vượt rate limit, truy cập quản trị bị từ chối, input lỗi và dò đường dẫn nhạy cảm. Mặc định cảnh báo khi đạt 20 điểm trong 5 phút; admin chỉnh ngưỡng/cửa sổ theo dõi trong dashboard. Dữ liệu chỉ gồm IP, nhóm đường dẫn, thời gian, loại dấu hiệu, số lần và rule ID; không lưu request body, query string, header, token hay key hàng. IP do Express xác định theo cấu hình reverse proxy hiện có, không lấy trực tiếp từ header do người dùng tự gửi. Cảnh báo để kiểm tra, không phải kết luận xâm nhập và không tự chặn IP. Bộ đệm tối đa 2.000 nhóm; dashboard báo sự kiện bị bỏ khi quá tải. Sự kiện giữ 14 ngày, IP hết hoạt động 30 ngày được dọn theo lô.
 
@@ -289,6 +295,10 @@ Supabase Authentication → Email Templates:
 | Confirm signup | [confirmation.html](supabase/email-templates/confirmation.html): mã `{{ .Token }}` xác minh email đăng ký |
 
 SMTP cấu hình riêng; HTML không thiết lập gửi thư. Giữ nguyên placeholder `{{ .Token }}`, `{{ .TokenHash }}`, `{{ .RedirectTo }}` ở mẫu tương ứng. Mẫu dùng bảng/inline CSS, không cần JavaScript/ảnh/font ngoài.
+
+Tiêu đề email phải đặt riêng bằng `GOTRUE_MAILER_SUBJECTS_*` trên Supabase self-host; thẻ HTML `<title>` không thay thế Subject. Công cụ [fix-email-names.py](deploy/auth/fix-email-names.py) đặt tên người gửi `KEYNEST` và 13 tiêu đề tiếng Việt theo [cấu hình Auth v2.199.0](https://github.com/supabase/auth/blob/v2.199.0/internal/conf/configuration.go). OTP dùng chung cho admin, khôi phục mật khẩu và xác nhận giao dịch nên có tiêu đề `KEYNEST · Mã xác thực tài khoản`; đăng ký là `KEYNEST · Xác nhận đăng ký tài khoản`; liên kết khôi phục là `KEYNEST · Đặt lại mật khẩu`. Công cụ cũng đặt tiêu đề cho lời mời, đổi email, xác minh lại, thay đổi mật khẩu/email/số điện thoại, liên kết/gỡ phương thức đăng nhập và thêm/gỡ MFA; giữ nguyên trạng thái bật/tắt của từng thông báo.
+
+Trên VPS Supabase đang có cấu hình KEYNEST, chạy `python3 fix-email-names.py` để chỉ kiểm tra hoặc thêm `--apply` để áp dụng. Công cụ yêu cầu Auth v2.199.0 và JWT 604800 giây, lưu bản cấu hình trước khi sửa, kiểm tra toàn bộ Compose chỉ thay đổi các tên email rồi tạo lại riêng container Auth. Khóa SMTP/OAuth/JWT, mẫu HTML, file `.env` và các container khác được đối chiếu giữ nguyên; lỗi cập nhật sẽ khôi phục cấu hình và kiểm tra lại Auth. Sau khi thành công, yêu cầu một email mới từ web để kiểm tra Subject thực nhận. Email đã nhận trước đó giữ nguyên tên cũ.
 
 Yêu cầu recovery từ Quên mật khẩu của website. Redirect cần `https://TEN-MIEN/reset-password\?recovery_id=*` (thay domain; dấu `\?` cho biểu thức redirect). Token trong fragment `#token_hash=...`, không ở query/Site URL. Không đổi sang `{{ .ConfirmationURL }}` vì trình quét link có thể dùng token trước người nhận. Tắt click tracking SMTP cho luồng này.
 
@@ -678,7 +688,9 @@ exit
 
 Để xem dữ liệu trong bản dump dưới dạng SQL sau khi giải mã, dùng `pg_restore --file=database-readable.sql database.dump` ở thư mục `extracted`, rồi `less database-readable.sql` (nhấn `q` để thoát). Không truyền `--dbname` khi chỉ muốn xuất SQL ra tệp; lệnh này không kết nối/khôi phục vào database đang chạy. File SQL giải mã có dữ liệu nhạy cảm, giữ trong thư mục private của quản trị viên. Dùng rclone với user `keynest-backup` khi tải từ Drive để việc làm mới token vẫn giữ đúng quyền sở hữu cấu hình.
 
-Có thể dùng [script Python giải mã](scripts/decrypt-backup.py) trên VPS hoặc Windows (Python 3.9+). Script nhận cả Cloud v1 và self-host v2, gọi công cụ `age` đã cài, cần **khóa riêng gốc `recovery.agekey`**, kiểm tra SHA-256 trong `COMPLETE.json` nếu file này nằm cạnh bản mã và kiểm tra toàn bộ `SHA256SUMS` sau giải mã. Nó từ chối đường dẫn/link lạ và yêu cầu thư mục đầu ra mới; các tar Storage/cấu hình của v2 được giữ nguyên. Xem [hướng dẫn lấy khóa gốc và giải mã self-host](deploy/decrypt-selfhost-backup.txt), gồm `--decrypt-web-env` và SQL cho DB phụ. Khi không có `COMPLETE.json`, script thông báo bỏ qua kiểm tra checksum bản tải xuống. Khóa riêng không thể thay bằng public key `age1...` hoặc tạo mới để mở bản cũ.
+Cách đơn giản nhất: chạy `python scripts/decrypt-backup.py`, nhập đường dẫn backup `.age` và file khóa; script tự giải mã, tạo thư mục `<tên-backup>-decrypted` cạnh backup và xuất toàn bộ cấu trúc/dữ liệu thành `database-readable.sql`, cùng SQL cho các database phụ. Có thể truyền sẵn file bằng `python scripts/decrypt-backup.py backup.tar.age --key recovery.agekey`. Script tự tìm `age` trên PATH, cạnh file Python hoặc trong bộ công cụ local hiện có; tự tìm `pg_restore` 17+ trên PATH/thư mục cài PostgreSQL. Nếu thiếu trên Windows x64, nó tải bộ portable chính thức từ EDB một lần (~370 MiB), xác minh SHA-256 rồi chỉ giữ công cụ và DLL trong cache riêng của tài khoản. Không cài dịch vụ database hay cần thư viện Python ngoài. Xem [hướng dẫn chi tiết sử dụng và lấy khóa gốc từ VPS WEB](deploy/decrypt-selfhost-backup.md).
+
+Script nhận cả Cloud v1 và self-host v2, cần **khóa riêng gốc `recovery.agekey`**, kiểm tra SHA-256 trong `COMPLETE.json` nếu file này nằm cạnh bản mã và kiểm tra toàn bộ `SHA256SUMS` sau giải mã. Nó từ chối đường dẫn/link lạ và giữ nguyên output đã có; các tar Storage/cấu hình của v2 được giữ nguyên. Khi không có `COMPLETE.json`, script thông báo bỏ qua checksum bản tải xuống nhưng vẫn kiểm tra age và nội dung. Public key `age1...` hoặc key mới không mở được backup mã hóa cho identity cũ.
 
 ```bash
 python3 scripts/decrypt-backup.py /root/keynest-restore-check/backup.tar.age \
@@ -687,7 +699,7 @@ python3 scripts/decrypt-backup.py /root/keynest-restore-check/backup.tar.age \
   --pg-restore /usr/lib/postgresql/17/bin/pg_restore
 ```
 
-Kết quả nằm trong thư mục `--output`, có thêm `database-readable.sql` khi dùng `--sql`. Không kết nối database hay chạy SQL. Nếu chỉ cần giải mã và lấy `database.dump`, bỏ `--sql` và `--pg-restore`. Trên Windows dùng `python` thay `python3`, chọn thư mục chỉ tài khoản của bạn truy cập được và truyền đường dẫn `age.exe` qua `--age-bin`, `pg_restore.exe` qua `--pg-restore` nếu chưa có trong PATH. Không chia sẻ khóa riêng hoặc file SQL đã giải mã.
+Kết quả nằm trong thư mục `--output`, mặc định có `database-readable.sql`; `--sql` vẫn được nhận để tương thích lệnh cũ. Không kết nối database hay chạy SQL. Nếu chỉ cần giải mã và lấy `database.dump`, dùng `--no-sql`. Trên Windows dùng `python` thay `python3`, chọn thư mục chỉ tài khoản của bạn truy cập được; có thể chọn rõ `age.exe` qua `--age-bin`, `pg_restore.exe` qua `--pg-restore`. Không chia sẻ khóa riêng hoặc file SQL đã giải mã.
 
 Bản giải mã gồm `database.dump`, `roles.sql`, `contents.list`, `manifest.json`, `SHA256SUMS`. Role không có mật khẩu nên custom role có `LOGIN` cần đặt lại mật khẩu khi phục hồi. Dump logic không chứa toàn bộ dịch vụ Supabase: Auth/OAuth/SMTP, signing/encryption keys và extension settings có thể cần cấu hình lại; phục hồi vào Supabase project mới cần xét các đối tượng nền tảng đã tồn tại, không chạy `pg_restore --clean` mù vào production. Chọn PostgreSQL client tương ứng khi đọc archive. Định kỳ restore thật vào môi trường tách biệt, kiểm tra tài khoản/số dư/đơn/tồn kho và giải mã mẫu; chặn email/webhook/thanh toán thật ở môi trường thử.
 
@@ -713,7 +725,7 @@ Bản giải mã gồm `database.dump`, `roles.sql`, `contents.list`, `manifest.
 <a id="repository"></a>
 ## Quy tắc GitHub và giới hạn
 
-Giữ code/test/package lock/config mẫu/deploy/tài nguyên website/HTML email và SQL cài đặt. `README.md` là Markdown chính được theo dõi. Markdown phụ, screenshot/biểu đồ báo cáo, DOCX/PPTX/PDF, archive, output, dump, `.env` thật và private key được bỏ qua bởi [.gitignore](.gitignore).
+Giữ code/test/package lock/config mẫu/deploy/tài nguyên website/HTML email và SQL cài đặt. Markdown được theo dõi gồm `README.md`, [bảng bảo mật](deploy/security-evidence.md) và [hướng dẫn giải mã backup](deploy/decrypt-selfhost-backup.md). Markdown phụ khác, screenshot/biểu đồ báo cáo, DOCX/PPTX/PDF, archive, output, dump, `.env` thật và private key được bỏ qua bởi [.gitignore](.gitignore).
 
 File phụ trên máy có thể giữ local. Bỏ theo dõi không xóa bản local đang thao tác hoặc lịch sử commit trước trên GitHub. Checkout khác có thể loại file đã bỏ khỏi phiên bản mới; lưu báo cáo cá nhân riêng nếu cần giữ lâu dài. Không dùng GitHub làm backup dữ liệu/secret. Chọn file cụ thể và kiểm tra `git diff --cached` trước push.
 

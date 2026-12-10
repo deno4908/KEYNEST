@@ -6,9 +6,10 @@ import { parseDatabaseSql } from './database-sql.js';
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
 const files = git('ls-files', '-z').split('\0').filter(Boolean);
 const tracked = new Set(files);
+const publicMarkdown = new Set(['README.md', 'deploy/security-evidence.md', 'deploy/decrypt-selfhost-backup.md']);
 const errors = [];
 for (const path of files) {
-  if (/\.md$/i.test(path) && path !== 'README.md') errors.push(`Secondary documentation: ${path}`);
+  if (/\.md$/i.test(path) && !publicMarkdown.has(path)) errors.push(`Secondary documentation: ${path}`);
   if (/^(docs|artifacts|output)\//.test(path) || /\.(docx?|pptx?|pdf|xlsx?|zip|7z|rar|dump|backup|pem|key|ppk|agekey|tar\.age|tar\.keys)$/i.test(path)) {
     errors.push(`Local report, backup or private key: ${path}`);
   }
@@ -34,16 +35,20 @@ for (const step of steps) {
 
 const readme = git('show', ':README.md');
 const anchors = new Set([...readme.matchAll(/<a id="([^"]+)"><\/a>/g)].map(match => match[1]));
-for (const [, target] of readme.matchAll(/\[[^\]]*\]\(([^\s)]+)\)/g)) {
-  if (/^[a-z][a-z\d+.-]*:/i.test(target)) continue;
-  const [path, fragment] = target.split('#');
-  const normalized = posix.normalize(decodeURIComponent(path || 'README.md'));
-  if (!tracked.has(normalized) && !files.some(file => file.startsWith(normalized.replace(/\/$/, '') + '/'))) {
-    errors.push(`README link not in repository: ${target}`);
+for (const document of publicMarkdown) {
+  if (!tracked.has(document)) continue;
+  const content = document === 'README.md' ? readme : git('show', `:${document}`);
+  for (const [, target] of content.matchAll(/\[[^\]]*\]\(([^\s)]+)\)/g)) {
+    if (/^[a-z][a-z\d+.-]*:/i.test(target)) continue;
+    const [path, fragment] = target.split('#');
+    const normalized = path ? posix.normalize(posix.join(posix.dirname(document), decodeURIComponent(path))) : document;
+    if (!tracked.has(normalized) && !files.some(file => file.startsWith(normalized.replace(/\/$/, '') + '/'))) {
+      errors.push(`${document} link not in repository: ${target}`);
+    }
+    if (normalized === 'README.md' && fragment && !anchors.has(fragment)) errors.push(`README anchor missing: ${fragment}`);
   }
-  if (normalized === 'README.md' && fragment && !anchors.has(fragment)) errors.push(`README anchor missing: ${fragment}`);
 }
 if (errors.length) {
   console.error(errors.join('\n'));
   process.exitCode = 1;
-} else console.log(`Repository OK: README links, runtime images, consolidated SQL and ${migrations.length} matching migrations (${files.length} tracked files).`);
+} else console.log(`Repository OK: documentation links, runtime images, consolidated SQL and ${migrations.length} matching migrations (${files.length} tracked files).`);

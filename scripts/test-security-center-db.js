@@ -37,8 +37,33 @@ export async function testSecurityCenterDb(db) {
     await db.query('select update_security_settings($1,$2)', [admin, policy]);
     assert.equal(await scalar('select password_max_age_days from security_settings'), 2);
     await db.exec('savepoint invalid_settings');
-    await assert.rejects(db.query('select update_security_settings($1,$2)', [admin, { ...policy, password_max_age_days: 0 }]));
+    await assert.rejects(db.query('select update_security_settings($1,$2)', [admin, { ...policy, password_max_age_days: -1 }]));
     await db.exec('rollback to invalid_settings');
+
+    const immediate = { ...policy, password_max_age_days: 0 };
+    await db.query('select update_security_settings($1,$2)', [admin, immediate]);
+    const activation = await scalar('select password_activated_at from security_settings');
+    assert.equal((await scalar('select password_age_policy($1)', [customer])).expired, true);
+    assert.equal((await scalar('select password_age_policy($1)', [admin])).expired, true);
+    assert.equal((await scalar('select authorize_app_session($1,$2,$3,$4)', [customer, session, 'security-session-hash', 'Fixture browser'])).password_policy.expired, true);
+    await db.query("update auth.users set raw_user_meta_data='{}' where id=$1", [customer]);
+    assert.equal((await scalar('select password_age_policy($1)', [customer])).expired, true);
+    await db.query("update auth.users set encrypted_password='immediate-rotated-hash' where id=$1", [customer]);
+    const rotated = await scalar('select password_age_policy($1)', [customer]);
+    assert.equal(rotated.expired, false); assert.equal(rotated.expires_at, null);
+    await db.query('select update_security_settings($1,$2)', [admin, { ...immediate, ids_threshold: 21 }]);
+    assert.deepEqual(await scalar('select password_activated_at from security_settings'), activation);
+    assert.equal((await scalar('select password_age_policy($1)', [customer])).expired, false);
+    await db.query('select update_security_settings($1,$2)', [admin, { ...immediate, password_expiry_enabled: false }]);
+    assert.equal((await scalar('select password_age_policy($1)', [admin])).expired, false);
+    await db.query('select update_security_settings($1,$2)', [admin, immediate]);
+    assert.equal((await scalar('select password_age_policy($1)', [customer])).expired, true, 're-enabling zero starts a new rotation');
+    const passwordless = randomUUID();
+    await db.query('insert into auth.users(id,email) values($1,$2)', [passwordless, `${passwordless}@security.example.test`]);
+    const withoutPassword = await scalar('select password_age_policy($1)', [passwordless]);
+    assert.equal(withoutPassword.expired, false); assert.equal(withoutPassword.expires_at, null);
+    // Restore the ordinary policy for the independent IDS assertions below.
+    await db.query('select update_security_settings($1,$2)', [admin, policy]);
 
     const event = (kind = 'auth_failure', extra = {}) => ({ id: createHash('sha256').update(randomUUID()).digest('hex'),
       ip: '192.0.2.44', source: 'app', kind, route: '/api/auth/*', count: 1, rule_ids: [], ...extra });

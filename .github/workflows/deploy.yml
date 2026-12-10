@@ -59,6 +59,7 @@ jobs:
           bash deploy/test-release-paths.sh
           python3 -m unittest discover -s tests -p 'test_ids_*.py'
           python3 -m unittest discover -s tests -p test_security_evidence.py
+          python3 -m unittest discover -s tests -p test_auth_email_names.py
           python3 tests/test_studio_nginx.py
       - name: Validate database backup scripts
         run: |

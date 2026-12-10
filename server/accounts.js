@@ -75,7 +75,11 @@ export function accountRouter({
           !verifyPassword(input.current_password, user.password_hash)
         )
           throw new AppError("Mật khẩu hiện tại không đúng.", 400);
-        changeDemoPassword(user, input.password);
+        const activated = store.db.security_settings?.password_max_age_days === 0
+          ? Date.parse(store.db.security_settings.password_activated_at) : 0;
+        // Demo timestamps have millisecond precision; preserve ordering even
+        // when policy activation and this change share the same clock tick.
+        changeDemoPassword(user, input.password, Math.max(Date.now(), activated + 1));
         store.db.sessions = store.db.sessions.filter(
           (s) => s.user_id !== user.id,
         );

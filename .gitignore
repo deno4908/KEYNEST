@@ -18,9 +18,11 @@ playwright-report/
 *.tar.age
 *.tar.keys
 
-# Local reports, previews and secondary documentation. README is the public guide.
+# Local reports/previews stay private; these requested guides are public Markdown.
 *.md
 !/README.md
+!/deploy/security-evidence.md
+!/deploy/decrypt-selfhost-backup.md
 /docs/
 /artifacts/
 /output/

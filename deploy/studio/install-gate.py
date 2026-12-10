@@ -15,6 +15,7 @@ import urllib.error
 ROOT = Path(__file__).resolve().parent
 DOMAIN = 'db.keynest.store'
 MARKER = 'include /etc/nginx/snippets/keynest-studio-gate-locations.conf;'
+PROBE_USER_AGENT = 'Mozilla/5.0 KEYNEST-Connection-Check'
 
 
 def command(args, stdin=None):
@@ -26,12 +27,33 @@ def command(args, stdin=None):
 
 
 def http(url, headers=None):
-    request = urllib.request.Request(url, headers=headers or {})
+    # The public edge can reject urllib's default client before Node sees it.
+    # Identify installer probes explicitly; real Nginx requests still forward
+    # the browser's original User-Agent so sealed cookie binding stays intact.
+    request = urllib.request.Request(url, headers={'User-Agent': PROBE_USER_AGENT, **(headers or {})})
     try:
-        with urllib.request.urlopen(request, timeout=12) as response:
-            return response.status, response.headers, response.read(262144)
+        response = urllib.request.urlopen(request, timeout=12)
     except urllib.error.HTTPError as response:
-        return response.code, response.headers, response.read(262144)
+        with response:
+            return response.code, response.headers, response.read(262144)
+    with response:
+        return response.status, response.headers, response.read(262144)
+
+
+def require_web_gate(url='https://keynest.store/api/studio-gate/check'):
+    # A denied anonymous request must come from our actual enabled backend.
+    # No Origin is supplied: ordinary Studio page navigation has no Origin.
+    code, headers, _ = http(url)
+    verified = code == 403 and headers.get('X-Keynest-Studio-Gate') == '1'
+    print('KEYNEST_STUDIO_WEB_PROBE=' + json.dumps({'status': code, 'backend_verified': verified}), flush=True)
+    if verified:
+        return
+    # Distinguish a policy requiring Origin before changing production Nginx.
+    # Never invent a browser Origin in the production auth/exchange proxy.
+    origin_code, origin_headers, _ = http(url, {'Origin': 'https://' + DOMAIN})
+    if origin_code == 403 and origin_headers.get('X-Keynest-Studio-Gate') == '1':
+        raise ValueError('WEB_GATE_ORIGIN_POLICY_REQUIRES_REVIEW')
+    raise ValueError('WEB_GATE_NOT_READY')
 
 
 def tokens(text):
@@ -71,25 +93,54 @@ def walk(tree):
         yield from walk(node['children'])
 
 
-def patch_site(text):
+def target_servers(text):
     found = []
     for server in walk(nodes(text)):
         if server['args'] != ['server']: continue
         children = server['children']
         names = [v for n in children if n['args'][0] == 'server_name' for v in n['args'][1:]]
-        ssl = any(n['args'][0] == 'listen' and any('443' in v for v in n['args'][1:]) for n in children)
+        ssl = any(n['args'][0] == 'listen' and any(v == '443' or v.endswith(':443') for v in n['args'][1:]) for n in children)
         if DOMAIN not in names or not ssl: continue
+        found.append(server)
+    return found
+
+
+def patch_site(text):
+    found = target_servers(text)
+    if len(found) != 1: raise ValueError('EXPECTED_ONE_DB_TLS_SERVER')
+    if MARKER in text: raise ValueError('ALREADY_INSTALLED_USE_CHECK')
+    for server in found:
+        children = server['children']
         for n in walk(children):
             if n['args'] == ['satisfy', 'any'] or n['args'][:1] == ['auth_request']:
                 raise ValueError('EXISTING_ACCESS_POLICY_REQUIRES_REVIEW')
-        if 'proxy_pass http://127.0.0.1:8000' not in text[server['body_start']:server['end']]:
+        if not any(n['args'] == ['proxy_pass','http://127.0.0.1:8000'] for n in walk(children)):
             raise ValueError('UNEXPECTED_GATEWAY')
-        found.append(server['body_start'])
-    if len(found) != 1: raise ValueError('EXPECTED_ONE_DB_TLS_SERVER')
-    at = found[0]
-    if MARKER in text: raise ValueError('ALREADY_INSTALLED_USE_CHECK')
+    at = found[0]['body_start']
     addition = '\n    # KEYNEST: every Studio route requires a current admin session.\n    satisfy all;\n    auth_request /_keynest/check;\n    error_page 403 =403 /_keynest/access;\n    ' + MARKER + '\n'
     return text[:at] + addition + text[at:]
+
+
+def active_site(dump, config_root=Path('/etc/nginx')):
+    # nginx -T reports files actually included by this installation, including
+    # conf.d and inline nginx.conf servers. Ignore disabled files and deduplicate
+    # aliases to the same physical file; never guess a distro-specific layout.
+    config_root = config_root.resolve()
+    paths = []
+    for name in re.findall(r'^# configuration file (.+):\s*$', dump, re.M):
+        path = Path(name).resolve(strict=True)
+        if path not in paths: paths.append(path)
+    if not paths: raise ValueError('LOADED_NGINX_CONFIG_FILES_NOT_FOUND')
+    candidates = []
+    for path in paths:
+        original = path.read_bytes()
+        text = original.decode('utf-8')
+        if DOMAIN not in text or not target_servers(text): continue
+        if not path.is_relative_to(config_root): raise ValueError('SITE_OUTSIDE_NGINX')
+        candidates.append((path, original, patch_site(text).encode('utf-8')))
+    print('KEYNEST_STUDIO_SITE_DISCOVERY=' + json.dumps({'loaded_files':len(paths),'target_files':len(candidates)}), flush=True)
+    if len(candidates) != 1: raise ValueError('ONE_SITE_REQUIRED')
+    return candidates[0]
 
 
 def snippet():
@@ -97,6 +148,7 @@ def snippet():
 '''
     proxy = '''
         proxy_pass http://127.0.0.1:8000;
+        proxy_intercept_errors off;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
@@ -126,6 +178,7 @@ def snippet():
     proxy_ssl_server_name on;
     proxy_ssl_name keynest.store;
     proxy_ssl_verify on;
+    proxy_ssl_verify_depth 5;
     proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
     proxy_set_header Host keynest.store;
     proxy_set_header Authorization "";
@@ -170,31 +223,31 @@ def main():
     if os.name != 'posix' or os.geteuid() != 0 or not Path('/opt/supabase/docker-compose.yml').is_file():
         raise ValueError('WRONG_VPS')
     os.umask(0o077)
-    code, headers, _ = http('https://keynest.store/api/studio-gate/check')
-    if code != 403 or headers.get('X-Keynest-Studio-Gate') != '1': raise ValueError('WEB_GATE_NOT_READY')
+    require_web_gate()
     version = subprocess.run(['nginx','-V'],capture_output=True,timeout=10)
     if b'--with-http_auth_request_module' not in version.stderr: raise ValueError('NGINX_AUTH_REQUEST_MODULE_REQUIRED')
-    candidates = []
-    for p in Path('/etc/nginx/sites-enabled').glob('*'):
-        if not p.is_file(): continue
-        original = p.read_bytes()
-        if DOMAIN in original.decode('utf-8',errors='replace'):
-            updated = patch_site(original.decode('utf-8'))
-            candidates.append((p.resolve(),original,updated.encode()))
-    if len(candidates) != 1: raise ValueError('ONE_SITE_REQUIRED')
-    site,original,updated = candidates[0]
-    if not site.is_relative_to('/etc/nginx'): raise ValueError('SITE_OUTSIDE_NGINX')
+    site,original,updated = active_site(command(['nginx','-T']).decode('utf-8'))
     backup = Path(tempfile.mkdtemp(prefix='keynest-studio-gate-before.',dir='/root'))
     (backup/'site.conf').write_bytes(original)
     dest = Path('/etc/nginx/snippets/keynest-studio-gate-locations.conf')
     if dest.exists(): raise ValueError('EXISTING_SNIPPET_REQUIRES_REVIEW')
     public = Path('/var/www/keynest-studio')
     if public.exists(): raise ValueError('EXISTING_ASSETS_REQUIRES_REVIEW')
-    public.mkdir(mode=0o755,parents=True)
-    public.chmod(0o755)
-    for name in ('access.html','access.css','access.js'):
-        atomic(public/name,(ROOT/name).read_bytes(),0o644)
+    created_dirs = []
+    public_created = False
     try:
+        # Minimal Nginx installations may not have snippets or /var/www yet.
+        # Set traversal permissions only on the directories created here.
+        for parent in (dest.parent, public.parent):
+            if not parent.exists():
+                parent.mkdir(mode=0o755)
+                parent.chmod(0o755)
+                created_dirs.append(parent)
+        public.mkdir(mode=0o755)
+        public_created = True
+        public.chmod(0o755)
+        for name in ('access.html','access.css','access.js'):
+            atomic(public/name,(ROOT/name).read_bytes(),0o644)
         atomic(dest,snippet().encode(),0o644)
         atomic(site,updated)
         command(['nginx','-t'])
@@ -202,6 +255,7 @@ def main():
         time.sleep(1)
         for path in ('/','/project/default/auth/users','/api/platform/profile','/api/platform/pg-meta/default/tables'):
             code, headers, body = http('https://'+DOMAIN+path)
+            print('KEYNEST_STUDIO_ROUTE_CHECK='+json.dumps({'path':path,'status':code,'portal':b'KEYNEST / DATABASE CONSOLE' in body}),flush=True)
             if code != 403 or b'KEYNEST / DATABASE CONSOLE' not in body: raise ValueError('STUDIO_ROUTE_NOT_GATED')
         code, headers, body = http('https://'+DOMAIN+'/_keynest/access')
         if code != 200 or b'KEYNEST / DATABASE CONSOLE' not in body: raise ValueError('ACCESS_PORTAL_FAILED')
@@ -212,11 +266,16 @@ def main():
         if dest.is_file(): dest.unlink()
         command(['nginx','-t'])
         command(['systemctl','reload','nginx'])
-        for name in ('access.html','access.css','access.js'):
-            asset = public/name
-            if asset.is_file() and not asset.is_symlink(): asset.unlink()
-        try: public.rmdir()
-        except OSError: pass
+        print('KEYNEST_STUDIO_NGINX_ROLLBACK_RELOADED',flush=True)
+        if public_created:
+            for name in ('access.html','access.css','access.js'):
+                asset = public/name
+                if asset.is_file() and not asset.is_symlink(): asset.unlink()
+            try: public.rmdir()
+            except OSError: pass
+        for parent in reversed(created_dirs):
+            try: parent.rmdir()
+            except OSError: pass
         raise
     print('KEYNEST_STUDIO_ADMIN_GATE_INSTALLED')
     print('Root, Auth Users and Studio APIs: admin gate required. Supabase Auth API: preserved.')

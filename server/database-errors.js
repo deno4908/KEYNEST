@@ -3,6 +3,8 @@ import { AppError } from './security.js';
 // Exact, reviewed business messages only. Do not accept prefixes, substrings,
 // SQL diagnostics, or new P0001 text automatically when migrations change.
 const businessMessages = new Set([
+  "IP này đã dùng hoặc đang giữ lượt của mã giảm giá này.",
+  "Không xác định được IP để áp dụng mã giảm giá. Vui lòng thử lại.",
   "Bạn đã có yêu cầu đổi tên đang chờ duyệt",
   "Bạn đã dùng hết lượt của mã giảm giá này",
   "Bộ lọc không hợp lệ",

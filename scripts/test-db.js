@@ -11,6 +11,7 @@ import { testSupportEmailDb } from './test-support-email-db.js';
 import { testSecurityCenterDb } from './test-security-center-db.js';
 import { testIpAccessDb } from './test-ip-access-db.js';
 import { testLogoutDb } from './test-logout-db.js';
+import { testCouponIpDb } from './test-coupon-ip-db.js';
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 const db = new PGlite({ extensions: { pgcrypto } });
@@ -250,6 +251,22 @@ try {
   assert.equal((await search({ q: "Hidden item" })).total, 0);
   assert.equal(firstPage.facets.platforms.includes("Hidden platform"), false);
   assert.equal(firstPage.facets.regions.includes("SECRET"), false);
+  // Bound JSON values must remain literal data inside the real catalog RPC.
+  const profilesBeforeProbe = await scalar('select count(*)::int from profiles');
+  for (const probe of ["' OR 1=1 --", "'); DROP TABLE public.profiles; --", "' UNION SELECT pg_sleep(1) --"]) {
+    assert.equal((await search({ q: probe })).total, 0);
+    assert.equal((await search({ platform: probe })).total, 0);
+    assert.equal((await search({ region: probe })).total, 0);
+  }
+  const literalName = "' OR 1=1 --";
+  await db.query('update products set name=$2 where id=$1', [catalogProduct, literalName]);
+  const literalResult = await search({ q: literalName });
+  assert.equal(literalResult.total, 1);
+  assert.equal(literalResult.items[0].id, catalogProduct);
+  await db.exec('savepoint injected_sort');
+  await assert.rejects(search({ sort: 'name; DROP TABLE public.profiles; --' }));
+  await db.exec('rollback to injected_sort; release injected_sort');
+  assert.equal(await scalar('select count(*)::int from profiles'), profilesBeforeProbe);
   const beyond = await search({ page: 9999, page_size: 1 });
   assert.equal(beyond.page, beyond.pages);
   await db.exec("set local role anon");
@@ -268,7 +285,7 @@ try {
   );
   await db.exec("rollback");
   pass(
-    "catalog SQL handles Vietnamese search, same-variant filters, pagination, hidden products and RPC grants",
+    "catalog SQL handles Vietnamese search, same-variant filters, pagination, hidden products, literal injection-like values, rejected sort syntax and RPC grants",
   );
   await db.exec('begin');
   await scalar("select import_keys($1,$2)", [
@@ -325,7 +342,7 @@ try {
     coupon: "WELCOME10",
     customer_note: "",
   };
-  const order = await scalar("select create_order($1,$2,$3)", [
+  const order = await scalar("select create_order_with_ip($1,$2,$3,'192.0.2.10')", [
     user,
     JSON.stringify(payload),
     key,
@@ -339,7 +356,7 @@ try {
     910000,
   );
   assert.equal(
-    await scalar("select create_order($1,$2,$3)", [
+    await scalar("select create_order_with_ip($1,$2,$3,'192.0.2.10')", [
       user,
       JSON.stringify(payload),
       key,
@@ -646,7 +663,7 @@ try {
     product,
     JSON.stringify(savedVariant),
   ]);
-  const warrantyOrder = await scalar("select create_order($1,$2,$3)", [
+  const warrantyOrder = await scalar("select create_order_with_ip($1,$2,$3,'192.0.2.11')", [
     user,
     JSON.stringify(payload),
     randomUUID(),
@@ -907,13 +924,13 @@ try {
   ]);
   assert.equal(quoted.discount, 25000);
   const reservationKey = randomUUID();
-  const reservedOrder = await scalar("select create_order($1,$2,$3)", [
+  const reservedOrder = await scalar("select create_order_with_ip($1,$2,$3,'192.0.2.12')", [
     user,
     JSON.stringify(limited),
     reservationKey,
   ]);
   assert.equal(
-    await scalar("select create_order($1,$2,$3)", [
+    await scalar("select create_order_with_ip($1,$2,$3,'192.0.2.12')", [
       user,
       JSON.stringify(limited),
       reservationKey,
@@ -932,7 +949,7 @@ try {
     randomUUID(),
   ]);
   await db.query("select cancel_order($1,$2)", [user, reservedOrder]);
-  const expiringOrder = await scalar("select create_order($1,$2,$3)", [
+  const expiringOrder = await scalar("select create_order_with_ip($1,$2,$3,'192.0.2.12')", [
     other,
     JSON.stringify(limited),
     randomUUID(),
@@ -948,7 +965,7 @@ try {
     ),
     0,
   );
-  const discountedOrder = await scalar("select create_order($1,$2,$3)", [
+  const discountedOrder = await scalar("select create_order_with_ip($1,$2,$3,'192.0.2.12')", [
     user,
     JSON.stringify({ ...limited, method: "wallet" }),
     randomUUID(),
@@ -2195,9 +2212,11 @@ try {
   await testSecurityCenterDb(db);
   await testIpAccessDb(db);
   await testLogoutDb(db);
+  await testCouponIpDb(db);
+  pass('coupon IP limits normalize hosts, reject same-code reuse across accounts, preserve retries, release cancellation/expiry, retain refunds, roll back failed checkouts and protect private IP records');
   pass('logout atomically revokes one device and its refresh tokens, works for untracked/suspended sessions, retries safely and stays service-only');
   pass('manual IP ban authorization, expiry, unban, audit and private grants');
-  pass('password age follows Auth updates and session checks; IDS thresholds, deduplication, admin email cooldown, leases, recipient revocation and private grants');
+  pass('password age follows Auth updates and session checks, zero days forces one rotation without a loop; IDS thresholds, deduplication, admin email cooldown, leases, recipient revocation and private grants');
   console.log(
     `${checks} PostgreSQL checks passed. Real multi-connection contention and hosted Supabase Auth still require integration testing.`,
   );

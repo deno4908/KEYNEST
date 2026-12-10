@@ -46,6 +46,7 @@ import { bearerToken, verifyBearer, sendSession, sessionMaxAge } from "./bearer.
 import { captchaGuard } from './captcha.js';
 import { accountRouter, strongPassword } from "./accounts.js";
 import { catalogQuery } from "./catalog.js";
+import { couponRequestIp } from './coupon-ip.js';
 import { createCatalogLive } from "./catalog-live.js";
 import { createPublicDataCache } from './public-cache.js';
 import { createSteamArt } from './steam-art.js';
@@ -803,7 +804,7 @@ app.post("/api/coupons/preview", auth, async (req, res) => {
     })
     .strict()
     .parse(req.body);
-  res.json(await store.quoteCoupon(req.user.id, input.code, input.items));
+  res.json(await store.quoteCoupon(req.user.id, input.code, input.items, couponRequestIp(req)));
 });
 app.get("/api/orders/:id", auth, async (req, res) => {
   const id = uuid.parse(req.params.id);
@@ -849,7 +850,7 @@ app.post("/api/orders", auth, async (req, res) => {
   payload.legal = consentProof(payload.legal, 'order');
   const idempotency = uuid.parse(req.headers["idempotency-key"]);
   if (payload.method === "sepay") bankPayments.assertReady();
-  const o = await store.createOrder(req.user.id, payload, idempotency);
+  const o = await store.createOrder(req.user.id, payload, idempotency, payload.coupon ? couponRequestIp(req) : undefined);
   const result = (await store.orders(req.user.id, false, o.id))[0];
   res.status(201).json(await orderInfo(result));
 });

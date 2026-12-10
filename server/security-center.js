@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { AppError } from './security.js';
 
 export const securitySettingsInput = z.object({
-  password_expiry_enabled: z.boolean(), password_max_age_days: z.number().int().min(1).max(365),
+  password_expiry_enabled: z.boolean(), password_max_age_days: z.number().int().min(0).max(365),
   ids_email_enabled: z.boolean(), ids_threshold: z.number().int().min(5).max(200),
   ids_window_seconds: z.number().int().min(60).max(3600), ids_email_cooldown_minutes: z.number().int().min(15).max(1440),
 }).strict();
@@ -170,7 +170,9 @@ export function createSecurityCenter({ store, config, ipAccess, clock = Date.now
     const input = securitySettingsInput.parse(req.body);
     if (demo) {
       const previous = await settings();
-      if (!previous.password_expiry_enabled && input.password_expiry_enabled) previous.password_activated_at = new Date(clock()).toISOString();
+      if (input.password_expiry_enabled && (!previous.password_expiry_enabled ||
+          (previous.password_max_age_days !== 0 && input.password_max_age_days === 0)))
+        previous.password_activated_at = new Date(clock()).toISOString();
       Object.assign(previous, input, { updated_at: new Date(clock()).toISOString() });
       await store.audit(req.user.id, 'security_settings_updated', JSON.stringify(input));
     } else await query(store.client.rpc('update_security_settings', { p_actor: req.user.id, p_settings: input }));

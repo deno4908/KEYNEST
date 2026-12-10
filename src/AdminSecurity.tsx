@@ -897,11 +897,11 @@ export function AdminSecurity() {
                     <NumberField
                       label="Hạn mật khẩu (ngày)"
                       value={settings.password_max_age_days}
-                      min={1}
+                      min={0}
                       max={365}
                       unit="ngày"
                       disabled={!settings.password_expiry_enabled}
-                      hint="Cho phép từ 1 đến 365 ngày."
+                      hint="0: yêu cầu đổi ngay một lần. 1–365: số ngày mật khẩu có hiệu lực."
                       onChange={(value) =>
                         change({ password_max_age_days: value })
                       }
@@ -909,9 +909,10 @@ export function AdminSecurity() {
                     <div className="security-policy-note">
                       <Info size={16} />
                       <p>
-                        Tài khoản hiện có được tính từ lúc bật chính sách. Giảm
-                        số ngày có thể yêu cầu đổi mật khẩu ngay nếu đã quá hạn.
-                        Đăng nhập Google/Discord không áp dụng.
+                        {settings.password_max_age_days === 0
+                          ? "Khi bật chính sách và lưu 0 ngày, tài khoản dùng mật khẩu cũ phải đổi ngay, kể cả admin. Đổi thành công sẽ được tiếp tục sử dụng. Lưu lại cài đặt IDS không bắt đổi thêm lần nữa."
+                          : "Tài khoản hiện có được tính từ lúc bật chính sách. Giảm số ngày có thể yêu cầu đổi mật khẩu ngay nếu đã quá hạn."}
+                        {" "}Đăng nhập Google/Discord không áp dụng.
                       </p>
                     </div>
                   </section>

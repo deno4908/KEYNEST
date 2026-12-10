@@ -29,7 +29,7 @@ test('security admin authorization, policy edits, expired API gate, password cha
   const dashboard = await request('/admin/security', 'GET', null, admin.cookie);
   assert.equal(dashboard.status, 200); assert.equal(dashboard.body.settings.password_max_age_days, 1);
   const policy = { ...dashboard.body.settings }; delete policy.password_activated_at; delete policy.updated_at;
-  assert.equal((await request('/admin/security/settings', 'PUT', { ...policy, password_max_age_days: 0 }, admin.cookie)).status, 400);
+  assert.equal((await request('/admin/security/settings', 'PUT', { ...policy, password_max_age_days: -1 }, admin.cookie)).status, 400);
   assert.equal((await request('/admin/security/settings', 'PUT', policy, customer.cookie)).status, 403);
   assert.equal((await request('/admin/security/settings', 'PUT', { ...policy, password_max_age_days: 2 }, admin.cookie)).status, 200);
   const user = store.db.users.find(row => row.role === 'customer');
@@ -48,6 +48,26 @@ test('security admin authorization, policy edits, expired API gate, password cha
   assert.equal((await request('/me', 'GET', null, changed.cookie)).body.password_expired, false);
   assert.equal((await request('/me', 'GET', null, customer.cookie)).status, 401);
   assert.equal((await request('/orders', 'GET', null, changed.cookie)).status, 200);
+  // Zero is an immediate, one-time rotation, including the admin who enables it.
+  const immediate = { ...policy, password_max_age_days: 0 };
+  assert.equal((await request('/admin/security/settings', 'PUT', immediate, admin.cookie)).status, 200);
+  assert.equal((await request('/me', 'GET', null, changed.cookie)).body.password_expired, true);
+  assert.equal((await request('/orders', 'GET', null, changed.cookie)).body.code, 'PASSWORD_EXPIRED');
+  assert.equal((await request('/admin/security', 'GET', null, admin.cookie)).body.code, 'PASSWORD_EXPIRED');
+  const updatedAdmin = await request('/me/password', 'POST', { current_password: 'Admin123!', password: 'AdminImmediatePassword123!', password_confirmation: 'AdminImmediatePassword123!' }, admin.cookie);
+  assert.equal(updatedAdmin.status, 200);
+  const freshAdmin = (await request('/me', 'GET', null, updatedAdmin.cookie)).body;
+  assert.equal(freshAdmin.password_expired, false); assert.equal(freshAdmin.password_expires_at, null);
+  assert.equal((await request('/admin/security', 'GET', null, updatedAdmin.cookie)).status, 200);
+  const activatedAt = store.db.security_settings.password_activated_at;
+  assert.equal((await request('/admin/security/settings', 'PUT', { ...immediate, ids_threshold: 21 }, updatedAdmin.cookie)).status, 200);
+  assert.equal(store.db.security_settings.password_activated_at, activatedAt);
+  assert.equal((await request('/me', 'GET', null, updatedAdmin.cookie)).body.password_expired, false);
+  const rotated = await request('/me/password', 'POST', { current_password: 'ReplacementPassword123!', password: 'NextReplacementPassword123!', password_confirmation: 'NextReplacementPassword123!' }, changed.cookie);
+  assert.equal(rotated.status, 200);
+  const freshCustomer = (await request('/me', 'GET', null, rotated.cookie)).body;
+  assert.equal(freshCustomer.password_expired, false); assert.equal(freshCustomer.password_expires_at, null);
+  assert.equal((await request('/orders', 'GET', null, rotated.cookie)).status, 200);
   await securityCenter.flush();
   assert.ok(store.db.ids_incidents.length > 0);
   assert.equal((await request('/internal/ids/events', 'POST', [])).status, 401);

@@ -17,6 +17,7 @@ import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
+import zipfile
 
 
 spec = importlib.util.spec_from_file_location("decrypt_backup", Path(__file__).resolve().parents[1] / "scripts/decrypt-backup.py")
@@ -61,6 +62,23 @@ class BackupDecryptTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             helper.decrypt(self.args)
 
+    @contextlib.contextmanager
+    def sql_tool(self, fail_at=None):
+        real_run, commands = subprocess.run, []
+        def run(command, **kwargs):
+            if command[0] != 'mock-pg-restore':
+                return real_run(command, **kwargs)
+            commands.append(command)
+            self.assertEqual(command[1], '--file')
+            self.assertEqual(len(command), 4)
+            Path(command[2]).write_text('-- test structure and data SQL\n', encoding='utf-8')
+            if len(commands) == fail_at:
+                raise subprocess.CalledProcessError(1, command)
+            return subprocess.CompletedProcess(command, 0)
+        with patch.object(helper, 'find_pg_restore', return_value='mock-pg-restore'), \
+                patch.object(helper.subprocess, 'run', side_effect=run):
+            yield commands
+
     def assert_no_plain_output(self):
         self.assertFalse(self.args.output.exists())
         self.assertEqual(list(self.root.glob(".keynest-decrypt-*")), [])
@@ -75,6 +93,38 @@ class BackupDecryptTest(unittest.TestCase):
         self.backup(marker=False)
         self.decrypt()
         self.assertTrue((self.args.output / "database.dump").is_file())
+
+    def test_one_file_command_creates_output_without_output_flag(self):
+        self.backup()
+        with self.sql_tool(), contextlib.redirect_stdout(io.StringIO()):
+            result = helper.main([str(self.args.archive), '--key', str(self.key), '--age-bin', self.age])
+        self.assertEqual(result, 0)
+        self.assertEqual((self.root / 'backup-decrypted/database.dump').read_bytes(), self.contents['database.dump'])
+        self.assertTrue((self.root / 'backup-decrypted/database-readable.sql').is_file())
+
+    def test_interactive_paths_with_spaces_and_quotes_do_not_print_key_contents(self):
+        self.args.archive = self.root / 'my backup.tar.age'
+        self.backup()
+        output = io.StringIO()
+        with patch('builtins.input', side_effect=[f'"{self.args.archive}"', f'"{self.key}"']), \
+                patch.object(helper, 'find_age', return_value=self.age), self.sql_tool(), contextlib.redirect_stdout(output):
+            result = helper.main([])
+        self.assertEqual(result, 0)
+        self.assertTrue((self.root / 'my backup-decrypted/database.dump').is_file())
+        self.assertNotIn('AGE-SECRET-KEY-', output.getvalue())
+
+    def test_automatic_output_uses_a_new_folder_and_preserves_previous_files(self):
+        self.backup()
+        previous = self.root / 'backup-decrypted'
+        previous.mkdir()
+        (previous / 'keep.txt').write_text('preserve')
+        # Press Enter to use the original key stored beside the backup.
+        shutil.copyfile(self.key, self.root / 'recovery.agekey')
+        with patch('builtins.input', return_value=''), self.sql_tool(), contextlib.redirect_stdout(io.StringIO()):
+            result = helper.main([str(self.args.archive), '--age-bin', self.age])
+        self.assertEqual(result, 0)
+        self.assertEqual((previous / 'keep.txt').read_text(), 'preserve')
+        self.assertTrue((self.root / 'backup-decrypted-2/database.dump').is_file())
 
     def selfhost_contents(self):
         self.contents = {name: ('PRIVATE FIXTURE '+name).encode() for name in helper.SELFHOST_FILES - {'SHA256SUMS'}}
@@ -165,21 +215,110 @@ class BackupDecryptTest(unittest.TestCase):
     def test_sql_export_uses_file_only_and_preserves_successful_output(self):
         self.backup()
         self.args.sql = True
-        # Real age, mocked pg_restore: verify file-only invocation without a DB.
-        real_run = subprocess.run
-        commands = []
-        def run(command, **kwargs):
-            if "--decrypt" in command:
-                return real_run(command, **kwargs)
-            commands.append(command)
-            self.assertEqual(command[1], "--file")
-            self.assertEqual(len(command), 4)
-            Path(command[2]).write_text("-- test SQL\n", encoding="utf-8")
-            return subprocess.CompletedProcess(command, 0)
-        with patch.object(helper, "executable", side_effect=lambda value: self.age if value == self.age else "mock-pg-restore"), patch.object(helper.subprocess, "run", side_effect=run):
+        with self.sql_tool() as commands:
             self.decrypt()
         self.assertEqual(len(commands), 1)
         self.assertTrue((self.args.output / "database-readable.sql").is_file())
+
+    def test_default_command_exports_main_and_extra_databases(self):
+        self.selfhost_contents();self.backup()
+        with self.sql_tool() as commands, contextlib.redirect_stdout(io.StringIO()):
+            result = helper.main([str(self.args.archive), '--key', str(self.key), '--age-bin', self.age])
+        self.assertEqual(result, 0)
+        folder = self.root / 'backup-decrypted'
+        self.assertTrue((folder / 'database-readable.sql').is_file())
+        self.assertTrue((folder / 'databases/_supabase-readable.sql').is_file())
+        self.assertEqual([Path(cmd[-1]).name for cmd in commands], ['database.dump', '_supabase.dump'])
+        self.assertFalse((folder / 'web.env').exists())
+
+    def test_no_sql_flag_skips_tool_discovery_and_keeps_original_archive_files(self):
+        self.backup()
+        with patch.object(helper, 'find_pg_restore', side_effect=AssertionError('Unexpected SQL tool lookup')), \
+                contextlib.redirect_stdout(io.StringIO()):
+            result = helper.main([str(self.args.archive), '--key', str(self.key), '--age-bin', self.age, '--no-sql'])
+        self.assertEqual(result, 0)
+        self.assertFalse((self.root / 'backup-decrypted/database-readable.sql').exists())
+
+    def test_failed_extra_database_conversion_cleans_partial_outputs(self):
+        self.selfhost_contents();self.backup();self.args.sql=True
+        with self.sql_tool(fail_at=2), self.assertRaises(subprocess.CalledProcessError):
+            self.decrypt()
+        self.assert_no_plain_output()
+
+
+class PostgresToolsTest(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory(prefix='keynest-tools-test-')
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+
+    def test_official_package_checksum_is_required_before_unpacking(self):
+        package = self.root / 'untrusted.zip'
+        package.write_bytes(b'NOT THE OFFICIAL PACKAGE')
+        with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
+            helper.unpack_pg_tools(package, self.root / 'tools')
+        self.assertFalse((self.root / 'tools').exists())
+
+    def test_only_restore_program_and_adjacent_dlls_are_kept(self):
+        package = self.root / 'fixture.zip'
+        with zipfile.ZipFile(package, 'w') as archive:
+            for name in ('pgsql/bin/pg_restore.exe', 'pgsql/bin/libpq.dll', 'pgsql/bin/postgres.exe',
+                         'pgsql/bin/nested/unsafe.dll', 'pgsql/data/secret', '../escape.dll'):
+                archive.writestr(name, b'FIXTURE ONLY')
+        target = self.root / 'tools'
+        with patch.object(helper, 'PG_SHA256', helper.sha256(package)):
+            helper.unpack_pg_tools(package, target)
+        self.assertEqual({p.name for p in target.iterdir()}, {'pg_restore.exe', 'libpq.dll'})
+        self.assertFalse((self.root / 'escape.dll').exists())
+
+    def test_cached_working_tool_is_reused_without_a_download(self):
+        cache = self.root / 'cache'
+        cache.mkdir()
+        binary = cache / ('pg_restore.exe' if os.name == 'nt' else 'pg_restore')
+        binary.write_bytes(b'FIXTURE ONLY')
+        with patch.object(helper, 'pg_cache', return_value=cache), \
+                patch.object(helper.shutil, 'which', return_value=None), \
+                patch.object(helper, 'pg_version', side_effect=lambda p: 17 if Path(p) == binary else 0), \
+                patch.object(helper, 'install_pg_tools', side_effect=AssertionError('Unexpected download')):
+            self.assertEqual(helper.find_pg_restore(), str(binary))
+
+    def test_explicit_old_tool_is_rejected_without_a_download(self):
+        with patch.object(helper, 'executable', return_value='old-pg-restore'), \
+                patch.object(helper, 'pg_version', return_value=16), \
+                patch.object(helper, 'install_pg_tools', side_effect=AssertionError('Unexpected download')):
+            with self.assertRaisesRegex(ValueError, '17\\+'):
+                helper.find_pg_restore('old-pg-restore')
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows portable bootstrap only')
+    def test_first_run_prepares_verified_tool_in_cache(self):
+        package = self.root / 'package.zip'
+        with zipfile.ZipFile(package, 'w') as archive:
+            archive.writestr('pgsql/bin/pg_restore.exe', b'FIXTURE ONLY')
+            archive.writestr('pgsql/bin/libpq.dll', b'FIXTURE DLL')
+            archive.writestr('pgsql/bin/postgres.exe', b'UNUSED SERVER')
+        target = self.root / 'cache' / 'postgresql-test'
+        with patch.object(helper, 'pg_cache', return_value=target), \
+                patch.object(helper.platform, 'machine', return_value='AMD64'), \
+                patch.object(helper, 'PG_SHA256', helper.sha256(package)), \
+                patch.object(helper.urllib.request, 'urlopen', return_value=io.BytesIO(package.read_bytes())) as download, \
+                patch.object(helper, 'pg_version', return_value=17), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(helper.install_pg_tools(), str(target / 'pg_restore.exe'))
+        self.assertEqual(download.call_args.args[0].full_url, helper.PG_URL)
+        self.assertEqual({p.name for p in target.iterdir()}, {'pg_restore.exe', 'libpq.dll'})
+        self.assertFalse(list(target.parent.glob('.keynest-pg-*')))
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows portable bootstrap only')
+    def test_changed_download_is_rejected_before_running_a_program(self):
+        target = self.root / 'cache' / 'postgresql-test'
+        with patch.object(helper, 'pg_cache', return_value=target), \
+                patch.object(helper.platform, 'machine', return_value='AMD64'), \
+                patch.object(helper.urllib.request, 'urlopen', return_value=io.BytesIO(b'CHANGED DOWNLOAD')), \
+                patch.object(helper, 'pg_version', side_effect=AssertionError('Unverified program executed')), \
+                contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
+                helper.install_pg_tools()
+        self.assertFalse(target.exists())
+        self.assertFalse(list(target.parent.glob('.keynest-pg-*')))
 
 
 if __name__ == "__main__":

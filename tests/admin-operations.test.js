@@ -423,7 +423,7 @@ test("admin operations: uploads, scoped coupons, support history and warranty re
             outsider,
           )
         ).status,
-        200,
+        400,
       );
     },
   );

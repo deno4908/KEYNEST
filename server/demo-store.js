@@ -4,6 +4,7 @@ import { catalog } from "../shared/catalog.js";
 import { productImages } from "../shared/product-images.js";
 import { warrantyInfo } from "./warranty.js";
 import { calculateCoupon, couponStats } from "./coupons.js";
+import { assertDemoCouponIp } from './coupon-ip.js';
 import { defaultBanners, subcategories } from "../shared/storefront.js";
 import { writeDemoSnapshot } from "./demo-persistence.js";
 import { syncAdminNotifications } from './admin-notifications.js';
@@ -236,7 +237,7 @@ export class DemoStore {
     this.db.payments.unshift(p);
     return p;
   }
-  createOrder(uid, payload, idempotency) {
+  createOrder(uid, payload, idempotency, ip) {
     this.expire();
     const existing = this.db.orders.find(
       (o) => o.user_id === uid && o.idempotency === idempotency,
@@ -296,6 +297,7 @@ export class DemoStore {
       : null;
     if (payload.coupon && !coupon)
       throw new AppError("Mã giảm giá không hợp lệ.");
+    const couponIp = coupon ? assertDemoCouponIp(this.db, coupon.code, ip) : null;
     const discount = coupon
       ? calculateCoupon(coupon, uid, items, this.db.orders).discount
       : 0;
@@ -354,6 +356,10 @@ export class DemoStore {
       });
     } else this.payment(uid, total, o.id);
     this.db.orders.unshift(o);
+    if (couponIp) {
+      this.db.coupon_ips ||= [];
+      this.db.coupon_ips.push({ order_id: o.id, code: coupon.code, ip: couponIp });
+    }
     settleSellerRevenue(this, o);
     const purchased = new Map(items.map((item) => [item.variant_id, item.quantity]));
     if (this.db.carts?.[uid]) {
@@ -1005,8 +1011,9 @@ export class DemoStore {
             c.used_count + c.reserved_count < c.total_limit),
       );
   }
-  quoteCoupon(uid, code, lines) {
+  quoteCoupon(uid, code, lines, ip) {
     this.expire();
+    assertDemoCouponIp(this.db, code, ip);
     const items = lines.map((line) => {
       const p = this.db.products.find(
         (p) => p.active && p.variants.some((v) => v.id === line.variant_id),

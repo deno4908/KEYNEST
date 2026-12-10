@@ -1,5 +1,5 @@
 import { accountLegal, orderLegal } from '../helpers/legal.js';
-import { test, expect } from "@playwright/test";
+import { test, expect } from "../helpers/demo-browser";
 import sharp from "sharp";
 test("product feedback uses one review tab with ratings and written feedback, persisted and rendered as text", async ({
   page,

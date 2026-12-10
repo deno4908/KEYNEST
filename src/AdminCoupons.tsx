@@ -162,6 +162,7 @@ export function CouponManager({
                     {c.per_user_limit
                       ? `${c.per_user_limit} lần/khách`
                       : "Không giới hạn/khách"}
+                    {" · 1 lần/IP"}
                   </small>
                 </td>
                 <td>
@@ -494,6 +495,11 @@ function CouponEditor({
             />
             Chỉ dành cho đơn đầu tiên
           </label>
+          <small>
+            Mỗi mã tối đa 1 lần trên một IP, kể cả khi đổi tài khoản. Đơn chờ
+            thanh toán giữ lượt; hủy hoặc hết hạn sẽ trả lượt. Các thiết bị
+            chung mạng có thể dùng chung một IP.
+          </small>
           <small>
             Đơn đã hoàn tiền vẫn tính là một lượt sử dụng. Mã giảm tối đa đến
             khi tổng đơn còn 1.000đ.

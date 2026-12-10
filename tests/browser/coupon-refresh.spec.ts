@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "../helpers/demo-browser";
 
 const headers = { Origin: "http://127.0.0.1:5173", "X-App-Request": "keynest" };
 
