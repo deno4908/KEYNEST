@@ -439,6 +439,7 @@ test("expired password requires change before restoring account pages, retains i
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const user = await fixture(page);
+  user.email = 'long-email-for-layout-check.security-member@example.test';
   let changes = 0;
   await page.route("**/api/me/password", (route) => {
     changes++;
@@ -455,6 +456,19 @@ test("expired password requires change before restoring account pages, retains i
     page.getByRole("heading", { name: "Đã đến lúc đổi mật khẩu" }),
   ).toBeVisible();
   const form = page.getByRole("form", { name: "Đổi mật khẩu" });
+  await expect(page.locator('.password-expired-account')).toContainText(user.email);
+  for (const width of [1440, 768, 390, 320]) {
+    await page.setViewportSize({ width, height: 1000 });
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await expect(form.getByLabel('Mật khẩu mới', { exact: true })).toBeVisible();
+    const fieldWidth = await form.getByLabel('Mật khẩu mới', { exact: true }).evaluate(input => input.getBoundingClientRect().width);
+    expect(fieldWidth).toBeGreaterThan(200);
+    if (width === 1440 || width === 390) await page.screenshot({
+      path: `.data/security-changes/password-expired-${width === 1440 ? 'desktop' : 'mobile'}-ready.png`,
+      fullPage: true, animations: 'disabled',
+    });
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
   await form
     .getByLabel("Mật khẩu hiện tại", { exact: true })
     .fill("CurrentPassword123!");
@@ -464,6 +478,12 @@ test("expired password requires change before restoring account pages, retains i
   await form
     .getByLabel("Nhập lại mật khẩu mới", { exact: true })
     .fill("ChangedPassword123!");
+  await form.getByRole('button', { name: 'Hiện mật khẩu mới', exact: true }).click();
+  await expect(form.getByLabel('Mật khẩu mới', { exact: true })).toHaveAttribute('type', 'text');
+  await expect(form.getByLabel('Mật khẩu mới', { exact: true })).toHaveValue('ChangedPassword123!');
+  await form.getByRole('button', { name: 'Ẩn mật khẩu mới', exact: true }).click();
+  await expect(form.getByLabel('Mật khẩu mới', { exact: true })).toHaveAttribute('type', 'password');
+  expect(changes).toBe(0);
   await form.getByRole("button", { name: "Cập nhật mật khẩu" }).click();
   await expect(form.getByRole("alert")).toContainText(
     "Mật khẩu hiện tại không đúng.",
