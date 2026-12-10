@@ -456,6 +456,19 @@ test("expired password requires change before restoring account pages, retains i
     page.getByRole("heading", { name: "Đã đến lúc đổi mật khẩu" }),
   ).toBeVisible();
   const form = page.getByRole("form", { name: "Đổi mật khẩu" });
+  const requirements = form.getByRole('list', { name: 'Yêu cầu mật khẩu mới' });
+  await expect(requirements.getByRole('listitem', { name: /^Chưa đạt:/ })).toHaveCount(3);
+  const newPassword = form.getByLabel('Mật khẩu mới', { exact: true });
+  await newPassword.fill('lowercaseonly');
+  await expect(requirements.getByRole('listitem', { name: 'Đã đạt: 10 ký tự trở lên', exact: true })).toHaveClass('met');
+  await expect(requirements.getByRole('listitem', { name: /^Chưa đạt:/ })).toHaveCount(2);
+  await newPassword.fill('MixedCaseOnly');
+  await expect(requirements.getByRole('listitem', { name: 'Đã đạt: Chữ hoa & thường', exact: true })).toHaveClass('met');
+  await expect(requirements.getByRole('listitem', { name: 'Chưa đạt: Có chữ số', exact: true })).toBeVisible();
+  await newPassword.fill('MixedCase123!');
+  await expect(requirements.locator('.met')).toHaveCount(3);
+  await newPassword.clear();
+  await expect(requirements.locator('.met')).toHaveCount(0);
   await expect(page.locator('.password-expired-account')).toContainText(user.email);
   for (const width of [1440, 768, 390, 320]) {
     await page.setViewportSize({ width, height: 1000 });
@@ -491,6 +504,7 @@ test("expired password requires change before restoring account pages, retains i
   await expect(form.getByLabel("Mật khẩu mới", { exact: true })).toHaveValue(
     "ChangedPassword123!",
   );
+  await expect(requirements.locator('.met')).toHaveCount(3);
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,

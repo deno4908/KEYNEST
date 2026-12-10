@@ -59,12 +59,15 @@ test("account password form validates confirmation and keeps the updated session
   expect(registered.ok()).toBe(true);
   await page.goto("/account?section=security");
   await page.getByRole('button', { name: /Đổi mật khẩu/ }).click();
+  const requirements = page.getByRole('list', { name: 'Yêu cầu mật khẩu mới' });
+  await expect(requirements.getByRole('listitem', { name: /^Chưa đạt:/ })).toHaveCount(3);
   await page
     .getByLabel("Mật khẩu hiện tại", { exact: true })
     .fill("OriginalPassword123!");
   await page
     .getByLabel("Mật khẩu mới", { exact: true })
     .fill("ChangedPassword123!");
+  await expect(requirements.locator('.met')).toHaveCount(3);
   await page
     .getByLabel("Nhập lại mật khẩu mới", { exact: true })
     .fill("MismatchPassword123!");
@@ -81,6 +84,8 @@ test("account password form validates confirmation and keeps the updated session
     .getByRole("button", { name: "Cập nhật mật khẩu", exact: true })
     .click();
   await expect(page.getByRole("status")).toContainText("Đã cập nhật mật khẩu.");
+  await expect(page.getByLabel('Mật khẩu mới', { exact: true })).toBeEmpty();
+  await expect(requirements.locator('.met')).toHaveCount(0);
   expect((await page.request.get("/api/me")).ok()).toBe(true);
   expect(
     (
