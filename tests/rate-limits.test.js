@@ -166,6 +166,19 @@ test('general bucket permits a 60-request burst, refills every 500ms and caps sa
   await limited(await request('/products', { method: 'GET' }));
 });
 
+test('Studio checks have 600 independent IP tokens and still reject excess despite forged forwarding headers', async t => {
+  const { request } = await fixture(t);
+  for (let i = 0; i < 60; i++) assert.equal((await request('/products', { method: 'GET' })).status, 200);
+  await limited(await request('/products', { method: 'GET' }));
+  for (let i = 0; i < 600; i++) {
+    const response = await request('/studio-gate/check', { method: i % 2 ? 'HEAD' : 'GET' });
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('RateLimit-Policy'), /"studio-gate";q=600;w=60/);
+  }
+  await limited(await request('/studio-gate/check', { method: 'GET', headers: { 'X-Forwarded-For': '192.0.2.88' } }));
+  await limited(await request('/studio-gate/check', { method: 'POST' }));
+});
+
 test('tokens refill gradually and storage errors fail closed before business work', async t => {
   const app = express();
   let now = 0;

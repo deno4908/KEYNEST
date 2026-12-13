@@ -24,6 +24,14 @@ def nginx_line(message='limiting requests, excess: 60.123 by zone "keynest_api"'
 
 
 class CollectorTests(unittest.TestCase):
+    def test_separate_studio_limit_is_reported_without_whitelisting_server_ip(self):
+        line = nginx_line('limiting requests, excess: 600.123 by zone "keynest_studio_check"', '180.93.113.87')
+        event = collector.parse_nginx_line(line, 'file:0', NOW, dt.timezone.utc)
+        self.assertEqual(event['route'], '/nginx/studio-check')
+        self.assertEqual(event['ip'], '180.93.113.87')
+        self.assertEqual(event['kind'], 'rate_limit')
+        self.assertNotIn('DO-NOT-COPY',json.dumps(event))
+
     def test_nginx_rejections_are_separate_safe_metadata_not_raw_429_or_dry_run(self):
         line = nginx_line()
         event = collector.parse_nginx_line(line, 'file:0', NOW, dt.timezone.utc)

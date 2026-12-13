@@ -19,7 +19,7 @@ MAX_READ = 4 * 1024 * 1024
 NGINX_LIMIT = re.compile(
     r'^(?P<time>\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}) \[(?:warn|error)\] '
     r'\d+#\d+: \*\d+ (?:limiting requests, excess: \d+\.\d+ by zone '
-    r'"(?P<request_zone>keynest_api|keynest_webhooks)"|'
+    r'"(?P<request_zone>keynest_api|keynest_webhooks|keynest_studio_check)"|'
     r'limiting connections by zone "(?P<connection_zone>keynest_connections)"), '
     r'client: (?P<ip>[^,\s]+), server: keynest\.store(?:,|$)')
 
@@ -177,7 +177,8 @@ def parse_nginx_line(line, identity, now=None, timezone=None):
     if not now - dt.timedelta(days=1) <= observed <= now + dt.timedelta(minutes=5):
         return None
     route = '/nginx/connections' if match['connection_zone'] else (
-        '/nginx/webhooks' if match['request_zone'] == 'keynest_webhooks' else '/nginx/api')
+        '/nginx/webhooks' if match['request_zone'] == 'keynest_webhooks' else
+        '/nginx/studio-check' if match['request_zone'] == 'keynest_studio_check' else '/nginx/api')
     event_id = hashlib.sha256(('nginx:' + identity + ':').encode() + line).hexdigest()
     return {'id': event_id, 'ip': str(address), 'source': 'nginx', 'kind': 'rate_limit',
             'route': route, 'count': 1, 'rule_ids': [], 'observed_at': observed.isoformat()}

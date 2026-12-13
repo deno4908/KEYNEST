@@ -145,6 +145,8 @@ node --test tests/rate-limits.test.js tests/ids-rate-limits.test.js
 
 **Kỳ vọng:** hết ngân sách trả `429` và `Retry-After`; thay ID đơn không tạo ngân sách mới. Các tài khoản chung IP cùng chịu lớp IP, admin cũng chịu giới hạn. Nginx có thể chặn trước Express nên IDS cần cả nguồn log Nginx.
 
+**Chặng Studio → WEB:** mỗi lần Studio xác minh quyền có thể tạo một request tới `/api/studio-gate/check` từ VPS Supabase. Kiểm tra ngày 13/12/2026 xác định 993 lượt bị Nginx WEB chặn bởi ngân sách API chung `2r/s`; các lượt này tạo cảnh báo IDS thật dù chưa chứng minh có xâm nhập. [Bộ sửa giới hạn riêng](studio/fix-web-limits.py) đã áp dụng thành công trên VPS WEB ngày 13/12/2026: sao chép chính sách proxy hiện có cho đúng đường dẫn, dùng zone `keynest_studio_check` ở `10r/s`, burst 599, phối hợp với ngân sách backend 600 request/phút. Kiểm thử Nginx cô lập, kiểm tra cấu hình đầy đủ và xác minh sau reload đều đạt (`KEYNEST_STUDIO_WEB_RATE_FIX_COMPLETED`). Các API khác giữ ngân sách cũ. Bộ thu vẫn ghi nhận vượt giới hạn Studio riêng tại `/nginx/studio-check`; không miễn toàn bộ IP VPS hoặc loại sự kiện WAF. Cần theo dõi request mới khi dùng Studio để xác nhận tình trạng cảnh báo lặp lại đã hết; kết quả cài đặt chưa thay thế bước theo dõi này.
+
 ### 5. Google reCAPTCHA v2 Checkbox
 
 Widget tại [src/Recaptcha.tsx](../src/Recaptcha.tsx); backend tại [server/captcha.js](../server/captcha.js). Backend gửi token tới Google `siteverify`, kiểm tra `success` và **hostname đúng website**. Secret chỉ nằm server; `/api/config` chỉ cung cấp site key và trạng thái bật. Google mô tả xác minh token ở [tài liệu server-side verification](https://developers.google.com/recaptcha/docs/verify).
