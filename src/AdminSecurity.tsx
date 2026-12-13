@@ -26,6 +26,7 @@ import { useStore } from "./App";
 import "./security-center.css";
 import { IpBanControls } from "./IpBanControls";
 import type { IpBan, IpAccessStatus, IpBanAction } from "./IpBanControls";
+import { idsKindNames, idsRouteNames, idsSourceNames } from '../shared/ids-policy.js';
 
 type Settings = {
   password_expiry_enabled: boolean;
@@ -47,6 +48,9 @@ type Incident = {
   first_seen: string;
   last_seen: string;
   window_started: string;
+  window_ends_at?: string;
+  sources?: Record<string, number>;
+  routes?: Record<string, number>;
 };
 type Dashboard = {
   ip_access?: IpAccessStatus;
@@ -63,16 +67,19 @@ type Dashboard = {
     attempts: number;
     created_at: string;
     last_error: string | null;
+    sent_at?: string | null;
   }[];
   events: {
     id: string;
     incident_id: string;
+    ip?: string | null;
     source: string;
     kind: string;
     route: string;
     count: number;
     rule_ids: number[];
     created_at: string;
+    received_at?: string | null;
   }[];
   collector: {
     pending: number;
@@ -81,17 +88,12 @@ type Dashboard = {
     unavailable: boolean;
     waf_connected: boolean;
     socket_enabled: boolean;
+    connected?: boolean;
+    heartbeat_at?: string | null;
+    sources?: { waf: string; nginx: string } | null;
   };
 };
-const signals: Record<string, string> = {
-  auth_failure: "Đăng nhập sai",
-  captcha_failure: "CAPTCHA bị từ chối",
-  permission_denied: "Truy cập quản trị bị từ chối",
-  rate_limit: "Vượt giới hạn",
-  invalid_input: "Dữ liệu không hợp lệ",
-  exploit_probe: "Dò đường dẫn nhạy cảm",
-  waf_match: "Khớp rule WAF",
-};
+const signals: Record<string, string> = idsKindNames;
 const states: Record<string, string> = {
   watching: "Theo dõi",
   open: "Cần kiểm tra",
@@ -111,11 +113,12 @@ const filters = [
 const weights = [
   ["Đăng nhập sai", 4],
   ["CAPTCHA bị từ chối", 3],
-  ["Truy cập quản trị bị từ chối", 4],
+  ["Truy cập không đúng quyền / CSRF", 4],
   ["Vượt rate limit", 1],
-  ["Dữ liệu không hợp lệ", 1],
+  ["Sai định dạng dữ liệu", 1],
   ["Dò đường dẫn nhạy cảm", 8],
-  ["Request khớp WAF", 6],
+  ["WAF xác nhận chặn", 6],
+  ["WAF chỉ ghi nhận", 0],
 ] as const;
 
 function EmptyState({
@@ -394,24 +397,25 @@ export function AdminSecurity() {
                 </article>
                 <article className="security-metric">
                   <div className="security-metric-label">
-                    <span>Nguồn WAF</span>
+                    <span>Bộ thu Nginx / WAF</span>
                     <ShieldCheck size={17} />
                   </div>
                   <strong>
-                    {data.collector.waf_connected
-                      ? "Đã nhận dữ liệu"
-                      : "Chờ sự kiện"}
+                    {data.collector.connected
+                      ? Object.values(data.collector.sources || {}).every(value => value === 'ok') ? "Đang hoạt động" : "Cần kiểm tra nguồn"
+                      : "Chưa có tín hiệu mới"}
                   </strong>
                   <small>
                     <i
-                      className={`security-dot ${data.collector.waf_connected ? "is-green" : "is-amber"}`}
+                      className={`security-dot ${data.collector.connected && Object.values(data.collector.sources || {}).every(value => value === 'ok') ? "is-green" : "is-amber"}`}
                     />
-                    {data.collector.waf_connected
-                      ? "Đã ghi nhận sự kiện WAF"
-                      : data.collector.socket_enabled
-                        ? "Bộ nhận nội bộ đã bật"
-                        : "Chưa nối bộ thu trên VPS"}
+                    {data.collector.heartbeat_at
+                      ? `Tín hiệu gần nhất: ${date(data.collector.heartbeat_at)}`
+                      : data.collector.socket_enabled ? "Đang chờ heartbeat từ bộ thu VPS" : "Chưa nối bộ thu trên VPS"}
                   </small>
+                  {data.collector.connected && data.collector.sources && <small>
+                    {Object.entries(data.collector.sources).map(([name,state]) => `${name === 'waf' ? 'WAF' : 'Nginx'}: ${{ok:'bình thường',backlog:'đang đọc bù',error:'lỗi đọc/gửi log'}[state] || 'chưa rõ'}`).join(' · ')}
+                  </small>}
                 </article>
                 <article className="security-metric">
                   <div className="security-metric-label">
@@ -476,9 +480,8 @@ export function AdminSecurity() {
                       <span className="security-count">{data.total}</span>
                     </h3>
                     <p>
-                      Đạt {data.settings.ids_threshold} điểm trong{" "}
-                      {data.settings.ids_window_seconds / 60} phút sẽ chuyển
-                      sang cần kiểm tra.
+                      Điểm được tính trong {data.settings.ids_window_seconds / 60} phút gần nhất;
+                      đạt {data.settings.ids_threshold} điểm thì cần kiểm tra. Log cũ vẫn nằm trong lịch sử.
                     </p>
                   </div>
                 </div>
@@ -616,6 +619,12 @@ export function AdminSecurity() {
                                     Rule: {item.rule_ids.join(", ")}
                                   </small>
                                 )}
+                                {!!Object.keys(item.sources || {}).length && <small className="security-rule-ids">
+                                  Nguồn: {Object.entries(item.sources || {}).map(([name,count]) => `${idsSourceNames[name as keyof typeof idsSourceNames] || 'Khác'} ${count}`).join(' · ')}
+                                </small>}
+                                {!!Object.keys(item.routes || {}).length && <small className="security-rule-ids">
+                                  {Object.entries(item.routes || {}).map(([name,count]) => `${idsRouteNames[name as keyof typeof idsRouteNames] || 'Nhóm API khác'}: ${count}`).join(' · ')}
+                                </small>}
                               </td>
                               <td
                                 className="security-time-cell"
@@ -626,8 +635,7 @@ export function AdminSecurity() {
                                   {date(item.last_seen)}
                                 </time>
                                 <small title={date(item.window_started)}>
-                                  Cửa sổ theo dõi{" "}
-                                  {data.settings.ids_window_seconds / 60} phút
+                                  {data.settings.ids_window_seconds / 60} phút gần nhất
                                 </small>
                               </td>
                               <td className="security-action-cell">
@@ -781,7 +789,8 @@ export function AdminSecurity() {
                               </span>
                             </div>
                             <p>
-                              <code>{item.route}</code>
+                              <code>{idsRouteNames[item.route as keyof typeof idsRouteNames] || 'Nhóm API khác'}</code>
+                              {item.ip && <code>{item.ip}</code>}
                               <span>{item.count} lần</span>
                               {!!item.rule_ids.length && (
                                 <span>Rule: {item.rule_ids.join(", ")}</span>
@@ -790,6 +799,9 @@ export function AdminSecurity() {
                           </div>
                           <time dateTime={item.created_at}>
                             {date(item.created_at)}
+                            {item.received_at && Date.parse(item.received_at)-Date.parse(item.created_at)>5000 && <small>
+                              Nhận sau {Math.round((Date.parse(item.received_at)-Date.parse(item.created_at))/1000)} giây
+                            </small>}
                           </time>
                         </li>
                       ))}
@@ -822,6 +834,7 @@ export function AdminSecurity() {
                           </div>
                           <p>
                             <span>{item.attempts} lượt gửi</span>
+                            {item.sent_at && <span>Nhà cung cấp nhận: {date(item.sent_at)}</span>}
                             {item.last_error && <code>{item.last_error}</code>}
                           </p>
                         </div>

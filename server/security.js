@@ -52,7 +52,7 @@ export class AppError extends Error {
 }
 export function requireOrigin(origin, allowed, appHeader) {
   if (origin !== allowed || appHeader !== "keynest")
-    throw new AppError("Yêu cầu không hợp lệ (CSRF).", 403);
+    throw Object.assign(new AppError("Yêu cầu không hợp lệ (CSRF).", 403), { code: 'CSRF_REJECTED' });
 }
 export function webhookCode(body) {
   const found = `${body.code || ""} ${body.content || ""}`

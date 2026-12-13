@@ -1,13 +1,25 @@
+import { idsKindNames, idsSourceNames, idsRouteNames } from '../shared/ids-policy.js';
+
 const escape = value => String(value ?? '').replace(/[&<>"']/g,
   c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-export const signalNames = { auth_failure: 'Đăng nhập sai', captcha_failure: 'CAPTCHA bị từ chối',
-  permission_denied: 'Truy cập quản trị bị từ chối', rate_limit: 'Vượt giới hạn thao tác',
-  invalid_input: 'Dữ liệu không hợp lệ', exploit_probe: 'Dò đường dẫn nhạy cảm', waf_match: 'Khớp rule WAF' };
+export const signalNames = idsKindNames;
+const when = value => Number.isFinite(Date.parse(value)) ? new Intl.DateTimeFormat('vi-VN', {
+  timeZone:'Asia/Ho_Chi_Minh',dateStyle:'short',timeStyle:'medium',hour12:false }).format(new Date(value))+' (giờ Việt Nam)' : null;
+const countLines = (counts,labels) => Object.entries(counts || {}).filter(([key,value]) =>
+  Object.hasOwn(labels,key) && Number.isSafeInteger(value) && value>0).map(([key,value]) => `${labels[key]}: ${value}`);
 
 export function renderSecurityAlert(event, origin) {
   const url = new URL('/admin?tab=security', origin).href;
   const lines = [`IDS ghi nhận hoạt động nghi vấn từ IP ${event.ip}.`, `Điểm: ${event.score} · Số sự kiện trong cửa sổ: ${event.event_count}`,
-    ...Object.entries(event.signals || {}).map(([kind, count]) => `${signalNames[kind] || 'Dấu hiệu khác'}: ${count}`),
+    ...countLines(event.signals,signalNames),
+    when(event.detected_at) ? `Phát hiện lúc: ${when(event.detected_at)}` : '',
+    when(event.last_seen) ? `Sự kiện gần nhất: ${when(event.last_seen)}` : '',
+    when(event.window_started) && when(event.window_ends_at) ? `Cửa sổ ghi nhận: ${when(event.window_started)} → ${when(event.window_ends_at)}` : '',
+    ...countLines(event.sources,idsSourceNames).map(line => `Nguồn ${line}`),
+    ...countLines(event.routes,idsRouteNames).map(line => `Nhóm API — ${line}`),
+    event.snapshot_version === 2 ? 'Điểm và số lượt được giữ nguyên tại lúc phát hiện; bảng IDS hiển thị cửa sổ hiện tại.' : '',
+    Object.keys(event.signals || {}).every(kind => ['rate_limit','invalid_input','waf_observation'].includes(kind))
+      ? 'Dấu hiệu chủ yếu là giới hạn/định dạng request. Có thể liên quan đến tải dồn, mạng dùng chung hoặc cấu hình; cần đối chiếu log trước khi kết luận.' : '',
     event.rule_ids?.length ? `Rule WAF: ${event.rule_ids.join(', ')}` : '',
     'Đây là cảnh báo để kiểm tra, chưa phải kết luận IP đã xâm nhập. IDS không tự chặn IP.', url].filter(Boolean);
   return { subject: `KEYNEST · Cảnh báo IDS · ${event.ip}`, textContent: lines.join('\n\n'),
@@ -41,7 +53,7 @@ export function createSecurityEmailWorker({ store, config, fetcher = fetch, logg
       }
     } catch {
       nextCheck = monotonicNow() + 60000;
-      logger.error('IDS email queue unavailable; check migration 061.');
+      logger.error('IDS email queue unavailable; delivery will retry.');
     } finally { running = false; }
   } };
 }

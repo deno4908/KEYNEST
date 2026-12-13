@@ -1,9 +1,67 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { createSecurityCenter, canonicalIp, idsEventInput, securitySettingsInput } from '../server/security-center.js';
+import { createSecurityCenter, canonicalIp, idsEventInput, securitySettingsInput, classifyIdsResponse } from '../server/security-center.js';
 import { demoPasswordPolicy, applyPasswordPolicy } from '../server/password-expiry.js';
 import { createSecurityEmailWorker, renderSecurityAlert } from '../server/security-alerts.js';
+import { randomUUID,createHash } from 'node:crypto';
+import { idsWindow } from '../shared/ids-policy.js';
+
+test('IDS distinguishes business errors and routine verification gates from actual security signals', () => {
+  const base={originalUrl:'/api/admin/overview',user:{role:'admin'}};
+  for (const code of [400,401,403,404,500,503]) assert.equal(classifyIdsResponse(base,code),null);
+  assert.equal(classifyIdsResponse({originalUrl:'/api/orders'},400),null,'Stock/coupon/business errors are not malformed input');
+  assert.equal(classifyIdsResponse({originalUrl:'/api/admin/overview'},401),null,'An expired session is not privilege escalation');
+  assert.equal(classifyIdsResponse({...base,user:{role:'customer'}},403),'permission_denied');
+  assert.equal(classifyIdsResponse({originalUrl:'/API/AUTH/LOGIN/'},401),'auth_failure');
+  assert.equal(classifyIdsResponse({originalUrl:'/%2e%45NV?private=secret'},404),'exploit_probe');
+  assert.equal(classifyIdsResponse({originalUrl:'/api/orders',idsSignal:'invalid_input'},400),'invalid_input');
+  assert.equal(classifyIdsResponse({originalUrl:'/api/orders',idsSignal:'permission_denied'},403),'permission_denied');
+  assert.equal(classifyIdsResponse({originalUrl:'/api/studio-gate/check'},403),null);
+  assert.equal(classifyIdsResponse({originalUrl:'/api/studio-gate/check'},429),'rate_limit');
+  assert.equal(classifyIdsResponse({...base,ipBanned:true,idsSignal:'permission_denied'},403),null);
+});
+
+test('rolling event-time windows exclude delayed backlog, expire without new events and keep WAF observations at zero', async () => {
+  let now=Date.now();
+  const store={db:{users:[]},save(){}};
+  const center=createSecurityCenter({store,config:{},clock:()=>now});
+  const event=patch=>({id:createHash('sha256').update(randomUUID()).digest('hex'),ip:'180.93.113.87',source:'nginx',
+    kind:'rate_limit',route:'/nginx/studio-check',count:20,rule_ids:[],observed_at:new Date(now).toISOString(),...patch});
+  const backlog=event({observed_at:new Date(now-3600000).toISOString(),count:200});
+  await center.record([backlog]);
+  assert.equal(store.db.ids_incidents[0].score,0);
+  assert.equal(store.db.ids_incidents[0].last_seen,backlog.observed_at);
+  await center.record([event()]);
+  assert.equal(store.db.ids_incidents[0].score,20);
+  await center.record([event({source:'waf',kind:'waf_observation',route:'/waf',count:1000,rule_ids:[930120]})]);
+  assert.equal(store.db.ids_incidents[0].score,20);
+  now+=301000;
+  assert.equal(idsWindow(store.db.ids_events,now,300).score,0);
+  assert.equal(store.db.ids_events.length,3,'Evidence remains in history');
+});
+
+test('collector health requires a fresh heartbeat and reflects source failures instead of historical WAF activity', () => {
+  let now=Date.now();
+  const center=createSecurityCenter({store:{db:{users:[]},save(){}},config:{idsSocket:'fixture'},clock:()=>now});
+  assert.equal(center.collectorHealth().connected,false);
+  center.heartbeat({version:2,waf:'ok',nginx:'backlog'});
+  assert.equal(center.collectorHealth().connected,true);
+  assert.equal(center.collectorHealth().sources.nginx,'backlog');
+  now+=150001;
+  assert.equal(center.collectorHealth().connected,false);
+});
+
+test('email explains frozen evidence, Vietnam time, source and Studio context without copying unknown metadata', () => {
+  const mail=renderSecurityAlert({ip:'180.93.113.87',score:20,event_count:20,signals:{rate_limit:20},
+    detected_at:'2026-12-13T04:39:00Z',window_started:'2026-12-13T04:34:00Z',window_ends_at:'2026-12-13T04:39:00Z',
+    sources:{nginx:20,PRIVATE:1},routes:{'/nginx/studio-check':20,'/api/private?token=PRIVATE':1},snapshot_version:2},'https://keynest.store');
+  assert.match(mail.textContent,/11:39:00/);
+  assert.match(mail.textContent,/Nguồn Nginx: 20/);
+  assert.match(mail.textContent,/Xác minh quyền Studio: 20/);
+  assert.match(mail.textContent,/giữ nguyên tại lúc phát hiện/);
+  assert.doesNotMatch(mail.textContent,/PRIVATE/);
+});
 
 test('password expiry uses activation grace, days, current password timestamp and verified OAuth exemption', () => {
   const now = Date.now(), ago = new Date(now - 2 * 86400000).toISOString();
@@ -53,6 +111,7 @@ test('IDS aggregates safe metadata, ignores spoofed headers, bounds IP cardinali
   const store = { db: { users: [] }, save() {}, audit() {} };
   const center = createSecurityCenter({ store, config: {}, clock: () => now });
   const req = { ip: '::ffff:192.0.2.14', originalUrl: '/api/admin/inventory/private-id?token=do-not-store',
+    user: { role: 'customer' },
     headers: { 'x-forwarded-for': '203.0.113.77', authorization: 'secret' }, body: { password: 'private' } };
   for (let i = 0; i < 6; i++) {
     const res = new EventEmitter(); res.statusCode = 403;
@@ -63,7 +122,7 @@ test('IDS aggregates safe metadata, ignores spoofed headers, bounds IP cardinali
   const incident = store.db.ids_incidents[0];
   assert.equal(incident.ip, '192.0.2.14'); assert.equal(incident.score, 24); assert.equal(incident.status, 'open');
   assert.doesNotMatch(JSON.stringify(store.db.ids_events), /do-not-store|private-id|203\.0\.113\.77|password|secret/);
-  await center.record([store.db.ids_events[0]].map(({ incident_id, created_at, ...event }) => event));
+  await center.record([store.db.ids_events[0]].map(({ incident_id, created_at, received_at, ...event }) => event));
   assert.equal(incident.score, 24);
   now += 301000;
   center.enqueue(req, 'auth_failure'); await center.flush();

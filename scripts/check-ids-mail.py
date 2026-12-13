@@ -247,7 +247,7 @@ def nginx_diagnostics():
 def worker_diagnostics():
     result = run(["journalctl", "-u", "keynest.service", "--since", "48 hours ago", "-n", "3000", "--no-pager", "-o", "cat"])
     patterns = {
-        "ids_queue_unavailable": r'IDS email queue unavailable; check migration 061\.',
+        "ids_queue_unavailable": r'IDS email queue unavailable; (?:check migration 061\.|delivery will retry\.)',
         "receipts_queue_unavailable": r'Order receipt queue unavailable; will retry\.',
         "ids_provider_deferred": r'IDS email delivery deferred: (?:provider_http_[1-5][0-9]{2}|provider_network_or_invalid_recipient)',
         "receipts_provider_deferred": r'Order receipt delivery deferred: (?:provider_http_[1-5][0-9]{2}|provider_network_or_timeout)',

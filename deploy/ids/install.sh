@@ -89,5 +89,5 @@ systemctl start keynest-ids.service
 systemctl enable --now keynest-ids.timer
 echo KEYNEST_IDS_WAF_READY
 echo KEYNEST_IDS_NGINX_READY
-echo 'Nginx rate-limit rejections now count as IDS events. Run migration 062 before testing new traffic.'
+echo 'Collector heartbeat and Nginx/WAF metadata are enabled. Requires migration 069 and the matching backend.'
 printf 'Rollback: bash %s/rollback.sh\n' "$backup"

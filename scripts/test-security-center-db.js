@@ -85,7 +85,8 @@ export async function testSecurityCenterDb(db) {
     await db.query("update auth.users set email='updated-admin@security.example.test' where id=$1", [admin]);
     const claimed = await row('select * from claim_security_alert_email()');
     assert.equal(claimed.payload.email, 'updated-admin@security.example.test');
-    assert.equal(claimed.payload.ip, '192.0.2.44'); assert.deepEqual(claimed.payload.rule_ids, [930120, 949110]);
+    assert.equal(claimed.payload.ip, '192.0.2.44'); assert.deepEqual(claimed.payload.rule_ids, []);
+    assert.equal(claimed.payload.score,20,'Mail keeps the threshold snapshot before later WAF events');
     await db.query("update security_alert_emails set lease_until=now()-interval '1 second' where id=$1", [claimed.id]);
     const reclaimed = await row('select * from claim_security_alert_email()');
     assert.notEqual(reclaimed.claim_token, claimed.claim_token);
@@ -101,9 +102,9 @@ export async function testSecurityCenterDb(db) {
     await db.query('insert into account_controls(user_id,suspended) values($1,true) on conflict(user_id) do update set suspended=true', [admin]);
     await db.query('select * from claim_security_alert_email()');
     assert.equal(await scalar("select count(*)::int from security_alert_emails where recipient_id=$1 and status='cancelled'", [admin]), 1);
-    await db.exec("update ids_incidents set window_started=now()-interval '6 minutes',status='reviewed'");
+    await db.exec("update ids_events set created_at=now()-interval '6 minutes'; update ids_incidents set window_started=now()-interval '6 minutes',status='reviewed',reviewed_at=now()-interval '6 minutes'");
     await db.query('select record_ids_events($1)', [JSON.stringify([event()])]);
-    assert.equal(await scalar('select score from ids_incidents'), 4); assert.equal(await scalar('select status from ids_incidents'), 'watching');
+    assert.equal(await scalar('select score from ids_incidents'), 4); assert.equal(await scalar('select status from ids_incidents'), 'reviewed');
     // Nginx rejects before Node: its separate source must use the same 1-point
     // rate-limit scoring and fenced dedup, without counting WAF rules twice.
     await db.query('update account_controls set suspended=false where user_id=$1', [admin]);

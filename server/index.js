@@ -1314,6 +1314,8 @@ if (existsSync(resolve("dist/index.html"))) {
 }
 app.use((err, req, res, next) => {
   if (err.code === 'CAPTCHA_REQUIRED' || err.code === 'CAPTCHA_INVALID') req.idsSignal = 'captcha_failure';
+  if (err.code === 'CSRF_REJECTED') req.idsSignal = 'permission_denied';
+  if (err instanceof ZodError || ['entity.parse.failed','entity.too.large','encoding.unsupported'].includes(err.type)) req.idsSignal = 'invalid_input';
   if (res.headersSent) return next(err);
   if (err.type === "entity.too.large")
     return res
@@ -1348,7 +1350,7 @@ export function createServer() {
 }
 if (process.env.NODE_ENV !== "test") {
   await ipAccess.refresh();
-  const idsIngest = await startIdsIngest({ path: config.idsSocket, record: securityCenter.record });
+  const idsIngest = await startIdsIngest({ path: config.idsSocket, record: securityCenter.record, heartbeat: securityCenter.heartbeat });
   const server = createServer().listen(
     config.port,
     config.host,

@@ -3,14 +3,14 @@ import { createHash, randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 import { z } from 'zod';
 import { AppError } from './security.js';
+import { idsPoints, idsWindow, idsIncidentState } from '../shared/ids-policy.js';
 
 export const securitySettingsInput = z.object({
   password_expiry_enabled: z.boolean(), password_max_age_days: z.number().int().min(0).max(365),
   ids_email_enabled: z.boolean(), ids_threshold: z.number().int().min(5).max(200),
   ids_window_seconds: z.number().int().min(60).max(3600), ids_email_cooldown_minutes: z.number().int().min(15).max(1440),
 }).strict();
-const kinds = ['auth_failure', 'captcha_failure', 'permission_denied', 'rate_limit', 'invalid_input', 'exploit_probe', 'waf_match'];
-const points = { auth_failure: 4, captcha_failure: 3, permission_denied: 4, rate_limit: 1, invalid_input: 1, exploit_probe: 8, waf_match: 6 };
+const kinds = Object.keys(idsPoints);
 export const canonicalIp = value => {
   if (typeof value !== 'string') return null;
   const normalized = value.startsWith('::ffff:') && isIP(value.slice(7)) === 4 ? value.slice(7) : value;
@@ -29,11 +29,32 @@ export const idsEventInput = z.object({
   rule_ids: z.array(z.number().int().min(1).max(9999999)).max(20).default([]),
   observed_at: z.iso.datetime({ offset: true }),
 }).strict();
-const setupError = () => Object.assign(new AppError('Trung tâm bảo mật chưa sẵn sàng. Cần áp dụng migration 061_security_center.sql.', 503), { code: 'SECURITY_SETUP_REQUIRED' });
+const setupError = () => Object.assign(new AppError('Trung tâm bảo mật cần cập nhật migration 069_ids_accuracy.sql.', 503), { code: 'SECURITY_SETUP_REQUIRED' });
+const requestPath = req => {
+  let path = (req.originalUrl || '').split('?')[0].toLowerCase();
+  try { path = decodeURIComponent(path); } catch { /* Never store raw invalid input. */ }
+  return path.toLowerCase().replace(/\/+$/, '') || '/';
+};
+export function classifyIdsResponse(req, status) {
+  if (req.ipBanned) return null;
+  const path = requestPath(req);
+  if (req.idsSignal && kinds.includes(req.idsSignal)) return req.idsSignal;
+  if (/(?:^|\/)(?:\.env|\.git|wp-admin|wp-login\.php|etc\/passwd)(?:\/|$)/.test(path)) return 'exploit_probe';
+  if (status === 429) return 'rate_limit';
+  if (path === '/api/auth/login' && status === 401) return 'auth_failure';
+  // Session expiry, MFA, password expiry and admin OTP are ordinary gates.
+  if (/^\/api\/admin(?:\/|$)/.test(path) && status === 403 && req.user && req.user.role !== 'admin') return 'permission_denied';
+  return null;
+}
 
 export function createSecurityCenter({ store, config, ipAccess, clock = Date.now, logger = console }) {
   const demo = !!store.db, pending = new Map();
   let flushing = false, dropped = 0, nextFlushAt = 0, nextPruneAt = 0, lastFlush = null, unavailable = false;
+  let lastHeartbeat = null;
+  const heartbeat = report => { lastHeartbeat = { ...report, received_at: new Date(clock()).toISOString() }; };
+  const collectorHealth = () => ({ heartbeat_at: lastHeartbeat?.received_at || null,
+    connected: !!lastHeartbeat && clock() - Date.parse(lastHeartbeat.received_at) <= 150000,
+    sources: lastHeartbeat ? { waf: lastHeartbeat.waf, nginx: lastHeartbeat.nginx } : null });
   if (demo) {
     const start = new Date(clock()).toISOString();
     store.db.security_settings ||= { password_expiry_enabled: true, password_max_age_days: 1,
@@ -59,22 +80,24 @@ export function createSecurityCenter({ store, config, ipAccess, clock = Date.now
     const batch = z.array(idsEventInput).max(100).parse(events);
     if (!demo) return query(store.client.rpc('record_ids_events', { p_events: batch }));
     const policy = await settings();
+    for (const event of batch) if (Date.parse(event.observed_at)>clock()+300000 || Date.parse(event.observed_at)<clock()-86400000)
+      throw new AppError('Thời điểm IDS không hợp lệ.',400);
     for (const event of batch) {
       if (store.db.ids_events.some(row => row.id === event.id)) continue;
       let incident = store.db.ids_incidents.find(row => row.ip === event.ip);
       const now = new Date(clock()).toISOString();
       if (!incident) {
-        incident = { id: randomUUID(), ip: event.ip, first_seen: now, last_seen: now, window_started: now,
+        const seen = new Date(Math.min(Date.parse(event.observed_at),clock())).toISOString();
+        incident = { id: randomUUID(), ip: event.ip, first_seen: seen, last_seen: seen, window_started: now,
           score: 0, event_count: 0, signals: {}, rule_ids: [], status: 'watching', last_alert_at: null };
         store.db.ids_incidents.push(incident);
       }
-      if (Date.parse(incident.window_started) <= clock() - policy.ids_window_seconds * 1000)
-        Object.assign(incident, { window_started: now, score: 0, event_count: 0, signals: {}, rule_ids: [], status: 'watching' });
-      incident.last_seen = now; incident.score = Math.min(100000, incident.score + points[event.kind] * event.count);
-      incident.event_count += event.count; incident.signals[event.kind] = (incident.signals[event.kind] || 0) + event.count;
-      incident.rule_ids = [...new Set([...incident.rule_ids, ...event.rule_ids])];
-      if (incident.score >= policy.ids_threshold && incident.status === 'watching') incident.status = 'open';
-      store.db.ids_events.push({ ...event, incident_id: incident.id, created_at: now });
+      const observed = Date.parse(event.observed_at);
+      incident.last_seen = new Date(Math.max(Date.parse(incident.last_seen),Math.min(observed,clock()))).toISOString();
+      incident.first_seen = new Date(Math.min(Date.parse(incident.first_seen),Math.min(observed,clock()))).toISOString();
+      store.db.ids_events.push({ ...event, observed_at: new Date(Math.min(observed,clock())).toISOString(), incident_id: incident.id, created_at: new Date(Math.min(observed,clock())).toISOString(), received_at: now });
+      const window = idsWindow(store.db.ids_events.filter(row => row.incident_id === incident.id),clock(),policy.ids_window_seconds);
+      Object.assign(incident, window, { status: idsIncidentState(incident,window,policy.ids_threshold) });
     }
     // Demo is bounded too; production retention is handled in PostgreSQL.
     store.db.ids_events = store.db.ids_events.slice(-10000);
@@ -84,11 +107,11 @@ export function createSecurityCenter({ store, config, ipAccess, clock = Date.now
   function enqueue(req, kind) {
     const ip = canonicalIp(req.ip || req.socket?.remoteAddress);
     if (!ip || !kinds.includes(kind)) return;
-    const path = (req.originalUrl || '').split('?')[0];
-    const route = path.startsWith('/api/admin') ? '/api/admin/*'
-      : path.startsWith('/api/auth') ? '/api/auth/*' : path.startsWith('/api/seller') ? '/api/seller/*'
-      : path.startsWith('/api/webhooks') ? '/api/webhooks/*' : path.startsWith('/api') ? '/api/*' : '/probe';
-    const key = `${ip}|${kind}|${route}`;
+    const path = requestPath(req);
+    const route = path === '/api/studio-gate/check' ? path : /^\/api\/admin(?:\/|$)/.test(path) ? '/api/admin/*'
+      : /^\/api\/auth(?:\/|$)/.test(path) ? '/api/auth/*' : /^\/api\/seller(?:\/|$)/.test(path) ? '/api/seller/*'
+      : /^\/api\/webhooks(?:\/|$)/.test(path) ? '/api/webhooks/*' : path.startsWith('/api/') ? '/api/*' : '/probe';
+    const key = `${ip}|${kind}|${route}|${Math.floor(clock()/5000)}`;
     const existing = pending.get(key);
     if (existing) {
       if (existing.count < 10000) existing.count++;
@@ -121,20 +144,13 @@ export function createSecurityCenter({ store, config, ipAccess, clock = Date.now
         pending.set(`${key}|retry|${row.id}`, row);
       }
       nextFlushAt = clock() + 60000;
-      if (!unavailable) logger.error('IDS storage unavailable; check security migrations 061/062. Collection will retry.');
+      if (!unavailable) logger.error('IDS storage unavailable; collection will retry.');
       unavailable = true;
     } finally { flushing = false; }
   }
   function observe(req, res, next) {
-    const path = (req.originalUrl || '').split('?')[0].toLowerCase();
     res.once('finish', () => {
-      if (req.ipBanned) return; // A manual block is not another IDS signal.
-      const code = res.statusCode;
-      const kind = req.idsSignal || (code === 429 ? 'rate_limit'
-        : path === '/api/auth/login' && code === 401 ? 'auth_failure'
-        : path.startsWith('/api/admin') && [401, 403].includes(code) ? 'permission_denied'
-        : /(?:^|\/)(?:\.env|\.git|wp-admin|wp-login\.php|etc\/passwd)(?:\/|$)/.test(path) ? 'exploit_probe'
-        : path.startsWith('/api/') && code === 400 ? 'invalid_input' : null);
+      const kind = classifyIdsResponse(req,res.statusCode);
       if (kind) enqueue(req, kind);
     });
     next();
@@ -146,24 +162,28 @@ export function createSecurityCenter({ store, config, ipAccess, clock = Date.now
     const status = z.enum(['all', 'open', 'reviewed', 'watching']).default('all').parse(req.query.status);
     let incidents, total, alerts, events, wafSeen;
     if (demo) {
-      const rows = store.db.ids_incidents.filter(row => status === 'all' || row.status === status);
+      const rows = store.db.ids_incidents.map(row => {
+        const window = idsWindow(store.db.ids_events.filter(event => event.incident_id === row.id),clock(),policy.ids_window_seconds);
+        return { ...row,...window,status:idsIncidentState(row,window,policy.ids_threshold) };
+      }).filter(row => status === 'all' || row.status === status);
       incidents = rows.slice((page - 1) * 25, page * 25); total = rows.length;
       alerts = []; events = store.db.ids_events.slice(-30).reverse();
       wafSeen = store.db.ids_events.some(row => row.source === 'waf');
     } else {
-      let list = store.client.from('ids_incidents').select('*', { count: 'exact' }).order('last_seen', { ascending: false });
+      let list = store.client.from('ids_incident_live').select('*', { count: 'exact' }).order('last_seen', { ascending: false });
       if (status !== 'all') list = list.eq('status', status);
       const result = await list.range((page - 1) * 25, page * 25 - 1);
-      if (result.error) throw new AppError('Không tải được các IP nghi vấn.', 503);
+      if (result.error) throw ['42P01','PGRST205'].includes(result.error.code) ? setupError() : new AppError('Không tải được các IP nghi vấn.', 503);
       incidents = result.data; total = result.count;
-      alerts = await query(store.client.from('security_alert_emails').select('id,incident_id,status,attempts,last_error,created_at').order('created_at', { ascending: false }).limit(30));
-      events = await query(store.client.from('ids_events').select('id,incident_id,source,kind,route,count,rule_ids,created_at').order('created_at', { ascending: false }).limit(30));
+      alerts = await query(store.client.from('security_alert_emails').select('id,incident_id,status,attempts,last_error,created_at,sent_at').order('created_at', { ascending: false }).limit(30));
+      events = (await query(store.client.from('ids_events').select('id,incident_id,source,kind,route,count,rule_ids,created_at,received_at,incident:ids_incidents(ip)').order('created_at', { ascending: false }).limit(30)))
+        .map(({incident,...event}) => ({...event,ip:canonicalIp(incident?.ip)}));
       wafSeen = (await query(store.client.from('ids_events').select('id').eq('source', 'waf').limit(1))).length > 0;
     }
     res.json({ settings: policy, incidents: incidents.map(row => ({ ...row, ban: ipAccess?.lookup(row.ip) || null })), total, page, alerts, events,
       ip_access: ipAccess?.status(req.ip),
-      collector: { pending: pending.size, dropped, last_flush: lastFlush, unavailable,
-        waf_connected: wafSeen, socket_enabled: !!config.idsSocket },
+      collector: { pending: pending.size, dropped, last_flush: lastFlush, unavailable, ...collectorHealth(),
+        waf_connected: collectorHealth().connected && lastHeartbeat?.waf === 'ok', waf_ever_seen: wafSeen, socket_enabled: !!config.idsSocket },
       mail_configured: !!config.securityEmails?.enabled, demo });
   });
   router.put('/admin/security/settings', async (req, res) => {
@@ -188,5 +208,5 @@ export function createSecurityCenter({ store, config, ipAccess, clock = Date.now
     await store.audit(req.user.id, 'ids_incident_reviewed', id);
     res.json({ ok: true });
   });
-  return { router, observe, enqueue, flush, record, settings };
+  return { router, observe, enqueue, flush, record, settings, heartbeat, collectorHealth };
 }

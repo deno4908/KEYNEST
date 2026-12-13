@@ -741,6 +741,32 @@ test("admin dashboard shows reasons and mail status, saves age settings and revi
   });
 });
 
+test("IDS context shows Studio sources, event lag and live heartbeat without trusting old WAF history", async ({page}) => {
+  await fixture(page,true);
+  let connected=true;
+  const received=new Date().toISOString(),observed=new Date(Date.now()-60000).toISOString();
+  await page.route('**/api/admin/security?*',route=>route.fulfill({json:{
+    settings:{password_expiry_enabled:false,password_max_age_days:1,ids_email_enabled:true,ids_threshold:20,ids_window_seconds:300,ids_email_cooldown_minutes:60},
+    incidents:[{id:'fixture',ip:'180.93.113.87',status:'open',score:24,event_count:24,signals:{rate_limit:24},rule_ids:[],first_seen:observed,last_seen:observed,
+      window_started:new Date(Date.now()-300000).toISOString(),window_ends_at:received,sources:{nginx:24},routes:{'/nginx/studio-check':24}}],
+    total:1,page:1,demo:false,mail_configured:true,alerts:[],
+    events:[{id:'fixture-event',incident_id:'fixture',ip:'180.93.113.87',source:'nginx',kind:'rate_limit',route:'/nginx/studio-check',count:24,rule_ids:[],created_at:observed,received_at:received}],
+    collector:{pending:0,dropped:0,last_flush:received,unavailable:false,waf_connected:true,waf_ever_seen:true,socket_enabled:true,
+      connected,heartbeat_at:received,sources:{waf:'ok',nginx:'ok'}}
+  }}));
+  await page.goto('/admin?tab=security');
+  const security=page.locator('.security-center');
+  await expect(security.getByText('Đang hoạt động',{exact:true})).toBeVisible();
+  await expect(security.getByText('Nguồn: Nginx 24',{exact:true})).toBeVisible();
+  await expect(security.getByText('Xác minh quyền Studio: 24',{exact:true})).toBeVisible();
+  await expect(security.getByText('Nhận sau 60 giây',{exact:true})).toBeVisible();
+  connected=false;
+  await security.getByRole('group',{name:'Lọc cảnh báo IDS'}).getByRole('button',{name:'Cần kiểm tra',exact:true}).click();
+  await expect(security.getByText('Chưa có tín hiệu mới',{exact:true})).toBeVisible();
+  await page.setViewportSize({width:390,height:844});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
+
 test("empty security dashboard distinguishes inactive email and missing WAF data, and policy controls fit narrow screens", async ({
   page,
 }) => {
@@ -781,7 +807,7 @@ test("empty security dashboard distinguishes inactive email and missing WAF data
     security.getByText("Chưa có IP được ghi nhận", { exact: true }),
   ).toBeVisible();
   await expect(
-    security.getByText("Chờ sự kiện", { exact: true }),
+    security.getByText("Chưa có tín hiệu mới", { exact: true }),
   ).toBeVisible();
   await expect(security.getByText("Đang tắt", { exact: true })).toBeVisible();
   await security.getByRole("button", { name: "Email cảnh báo" }).click();

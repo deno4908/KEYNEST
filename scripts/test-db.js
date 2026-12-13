@@ -9,6 +9,7 @@ import { pgcrypto } from "@electric-sql/pglite/contrib/pgcrypto";
 import { databaseSql, databaseStep } from './database-sql.js';
 import { testSupportEmailDb } from './test-support-email-db.js';
 import { testSecurityCenterDb } from './test-security-center-db.js';
+import { testIdsAccuracyDb } from './test-ids-accuracy-db.js';
 import { testIpAccessDb } from './test-ip-access-db.js';
 import { testLogoutDb } from './test-logout-db.js';
 import { testCouponIpDb } from './test-coupon-ip-db.js';
@@ -2210,6 +2211,8 @@ try {
   await testSupportEmailDb(db);
   pass('support alerts target active admins; warranty alerts follow only selected item owners; delivery uses current Auth email, deduplication, fenced leases, retries and service-only access');
   await testSecurityCenterDb(db);
+  await testIdsAccuracyDb(db);
+  pass('IDS uses rolling event-time scores, preserves immutable mail snapshots, ignores stale backlog for alerts and separates WAF observations from confirmed blocks');
   await testIpAccessDb(db);
   await testLogoutDb(db);
   await testCouponIpDb(db);

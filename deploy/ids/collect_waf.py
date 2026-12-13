@@ -50,8 +50,19 @@ def parse_record(record, now=None):
     rules = sorted({int(value) for value in RULE.findall(parts.get(b'H', '')) if 900000 <= int(value) <= 9999999})[:20]
     if not rules:
         return None
-    # A stable record hash makes replay after a crash harmless to the database.
-    return {'id': hashlib.sha256(record).hexdigest(), 'ip': str(address), 'source': 'waf', 'kind': 'waf_match',
+    # A rule match in DetectionOnly is not proof of a blocked request. Only the
+    # engine's own trailer Action line confirms interception, not HTTP 403 or
+    # attacker-controlled request/header text.
+    trailer = parts.get(b'H','')
+    intercepted = re.search(r'^Action: Intercepted\s+\(phase [1-5]\)\s*$',trailer,re.M)
+    # libModSecurity v3's native writer has no Action trailer. Its own
+    # disruptive-message prefix plus matching response status is equivalent
+    # evidence; a bare 403 from the application is insufficient.
+    denied = re.search(r'^ModSecurity: Access denied with code ([3-5][0-9]{2}) \(phase [1-5]\)\.',trailer,re.M)
+    response = re.search(r'^\s*HTTP/[0-9.]+ ([1-5][0-9]{2})(?:\s|$)',parts.get(b'F',''))
+    detection_only = re.search(r'^Engine-Mode:\s*"DETECTION_ONLY"\s*$',trailer,re.M)
+    blocked = bool((intercepted or (denied and response and denied[1] == response[1])) and not detection_only)
+    return {'id': hashlib.sha256(record).hexdigest(), 'ip': str(address), 'source': 'waf', 'kind': 'waf_match' if blocked else 'waf_observation',
             'route': '/waf', 'count': 1, 'rule_ids': rules, 'observed_at': observed.isoformat()}
 
 
@@ -78,6 +89,45 @@ def send_events(path, events):
             raise RuntimeError('IDS receiver did not acknowledge; cursor kept for retry.')
     finally:
         connection.close()
+
+
+def send_heartbeat(path, report):
+    connection = UnixConnection(path)
+    try:
+        connection.request('POST','/heartbeat',body=json.dumps(report),headers={'Content-Type':'application/json'})
+        response = connection.getresponse()
+        result = response.read(1024)
+        if response.status == 404:
+            return False  # Previous backend during a coordinated rollout.
+        if response.status != 200 or json.loads(result).get('ok') is not True:
+            raise RuntimeError('IDS heartbeat was not acknowledged.')
+        return True
+    finally:
+        connection.close()
+
+
+def collect_sources(args, send=send_events, beat=send_heartbeat):
+    report = {'version':2}
+    for name, action, log, cursor in (
+        ('waf',collect,Path(args.log),Path(args.cursor)),
+        ('nginx',collect_nginx,Path(args.nginx_log),Path(args.nginx_cursor)),
+    ):
+        try:
+            count = action(log,cursor,lambda events: send(args.socket,events))
+            saved = json.loads(cursor.read_text())
+            current = log.stat()
+            caught_up = (saved.get('device'),saved.get('inode')) == (current.st_dev,current.st_ino) and saved.get('offset',0) >= current.st_size
+            report[name] = 'ok' if caught_up else 'backlog'
+            print('KEYNEST_IDS_'+name.upper()+'_COLLECTED='+str(count))
+        except Exception:
+            report[name] = 'error'
+    if not beat(args.socket,report):
+        print('KEYNEST_IDS_HEARTBEAT_BACKEND_UPDATE_REQUIRED')
+    else:
+        print('KEYNEST_IDS_HEARTBEAT_READY')
+    if 'error' in report.values():
+        raise RuntimeError('IDS source unavailable; the other source was still processed.')
+    return report
 
 
 def save_cursor(path, value):
@@ -144,6 +194,10 @@ def collect(log, cursor_file, send, now=None):
                 events = []
     send(events)
     sent += len(events)
+    # Native audit records end with a newline after Z. It is not a pending
+    # transaction; consume the whitespace so an idle source reports caught up.
+    if start is None and not content[checkpoint-offset:].strip():
+        checkpoint = offset + len(content)
     # Preserve incomplete tail by reading it again; no sensitive tail is copied
     # into the state file. An oversized incomplete transaction is skipped safely.
     if checkpoint == offset and len(content) == MAX_READ:
@@ -217,10 +271,7 @@ def main():
     parser.add_argument('--nginx-log', default='/var/log/keynest-waf/nginx-error.log')
     parser.add_argument('--nginx-cursor', default='/var/lib/keynest-ids/nginx-cursor.json')
     args = parser.parse_args()
-    count = collect(Path(args.log), Path(args.cursor), lambda events: send_events(args.socket, events))
-    print('KEYNEST_IDS_COLLECTED=' + str(count))
-    count = collect_nginx(Path(args.nginx_log), Path(args.nginx_cursor), lambda events: send_events(args.socket, events))
-    print('KEYNEST_IDS_NGINX_COLLECTED=' + str(count))
+    collect_sources(args)
 
 
 if __name__ == '__main__':
@@ -228,4 +279,4 @@ if __name__ == '__main__':
         main()
     except Exception:
         # A traceback or provider response must never print audit log contents.
-        raise SystemExit('IDS collector deferred. Check the local receiver, migrations 061/062 and log permissions; cursor was kept.')
+        raise SystemExit('IDS collector deferred. Check the local receiver, migration 069 and log permissions; cursor was kept for unacknowledged events.')

@@ -405,11 +405,33 @@ ufw status verbose
 
 [security-center.js](../server/security-center.js), [security-alerts.js](../server/security-alerts.js), [ip-access.js](../server/ip-access.js) và migrations 061–063 ghi nhận dấu hiệu, cộng điểm, xếp hàng mail và thao tác admin. [collect_waf.py](ids/collect_waf.py) đọc log đã chọn, gửi event WAF/Nginx qua Unix socket, không mở TCP ingestion công khai.
 
+**Bản nâng cấp ngày 13/12/2026:** [migration 069](../supabase/migrations/069_ids_accuracy.sql) đã được quản trị viên xác nhận áp dụng trên self-host, qua kiểm tra quyền và các hàm ngoài IDS giữ nguyên. Backend/bộ thu mới đã được kiểm thử local; cần xác nhận bản release và heartbeat trên VPS trước khi ghi cả ba phần đang hoạt động. Áp dụng DB trước backend, sau đó cập nhật bản bộ thu tại `/usr/local/lib/keynest-ids/collect_waf.py`; chỉ push code chưa thay bản bộ thu được cài riêng trên VPS.
+
+| Cách phân loại và tính điểm mới | Ý nghĩa khi đọc cảnh báo |
+| --- | --- |
+| Sai mật khẩu 4; sai CAPTCHA 3; sai quyền/CSRF 4; dò đường dẫn nhạy cảm 8 | Chỉ cộng khi có dấu hiệu cụ thể. Lỗi nghiệp vụ 400, phiên hết hạn và bước OTP/MFA/hết hạn mật khẩu thông thường không tự thành sự kiện IDS |
+| Vượt giới hạn 1; sai cấu trúc input 1 | Có thể do thao tác dồn, mạng dùng chung hoặc cấu hình; email nêu ngữ cảnh để kiểm tra, không kết luận bị tấn công |
+| WAF xác nhận chặn 6; WAF chỉ ghi nhận 0 | Native v2 dùng `Action: Intercepted`; v3 cần thông báo chặn của engine cùng mã phản hồi tương ứng. Một HTTP 403 hay rule match riêng lẻ chưa đủ |
+| Cửa sổ trượt theo thời gian sự kiện | Log đọc bù ngoài cửa sổ vẫn lưu lịch sử nhưng không cộng điểm hiện tại. Điểm tự giảm khi sự kiện ra khỏi cửa sổ, dù chưa có request mới |
+| Email lưu snapshot tại lúc phát hiện | Điểm, nguồn, nhóm API và khoảng thời gian trong email không đổi theo điểm hiện tại. Job cũ chưa gửi mà không có snapshot sẽ bị hủy, không dựng lại bằng chứng từ dữ liệu mới |
+| Heartbeat qua Unix socket mỗi lượt thu | Chỉ báo đang kết nối khi nhận heartbeat trong 150 giây; hiển thị riêng Nginx/WAF bình thường, đang đọc bù hoặc lỗi. Có log WAF trong quá khứ không chứng minh bộ thu đang chạy |
+
+Nhóm `/api/studio-gate/check` và `/nginx/studio-check` được nhận diện là **xác minh quyền Studio**. Nginx đã có ngân sách riêng cho nhóm này; vẫn ghi nhận khi thực sự vượt ngân sách và không miễn toàn bộ IP VPS Supabase. Bộ thu xử lý hai nguồn độc lập, giữ cursor khi gửi lỗi và dùng ID xác định để retry không cộng trùng. Không sao chép body/header, query string hoặc token vào sự kiện IDS. Hướng tiếp cận này phù hợp với việc phân biệt thời gian sự kiện/thời gian nhận log và theo dõi sức khỏe hệ thống log trong [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
+
 Trên **VPS WEB**:
 
 ```bash
 systemctl is-active keynest-ids.timer
 systemctl show keynest-ids.service -p User -p NoNewPrivileges -p ProtectSystem
+```
+
+Sau bản nâng cấp, đối chiếu thêm heartbeat trên Admin → Bảo mật & IDS, nguồn/nhóm API của từng IP và thời gian “Nhận sau … giây” ở lịch sử. Timer active chưa đủ chứng minh cả hai nguồn đọc và gửi thành công. Email có mốc phát hiện, mốc sự kiện và cửa sổ theo giờ Việt Nam; `sent_at` trong hàng đợi chỉ là lúc nhà cung cấp nhận, không phải lúc email vào inbox.
+
+```bash
+# Máy phát triển/CI; fixture riêng, không gửi mail hoặc gây tải production
+node --test tests/security-center.test.js tests/ids-ingest.test.js tests/ids-migration-guard.test.js
+python3 -m unittest discover -s tests -p 'test_ids_*.py'
+npm run test:db
 ```
 
 **Chứng minh UI:** cùng IP có event nguồn `app`/`nginx`/`waf`, số lần và điểm tương ứng; admin chặn IP test thì IP đó nhận màn hình chặn, bỏ chặn truy cập lại được. IDS không tự ban. Ngưỡng mặc định 20 điểm/cửa sổ 5 phút, cooldown mail mỗi IP mặc định 60 phút; ngân sách mail admin còn giới hạn một mail thành công/5 phút. Điểm cao là chỉ báo cần xem xét, không kết luận đã xâm nhập.
