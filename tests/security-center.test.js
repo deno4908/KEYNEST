@@ -26,7 +26,7 @@ test('rolling event-time windows exclude delayed backlog, expire without new eve
   let now=Date.now();
   const store={db:{users:[]},save(){}};
   const center=createSecurityCenter({store,config:{},clock:()=>now});
-  const event=patch=>({id:createHash('sha256').update(randomUUID()).digest('hex'),ip:'180.93.113.87',source:'nginx',
+  const event=patch=>({id:createHash('sha256').update(randomUUID()).digest('hex'),ip:'192.0.2.87',source:'nginx',
     kind:'rate_limit',route:'/nginx/studio-check',count:20,rule_ids:[],observed_at:new Date(now).toISOString(),...patch});
   const backlog=event({observed_at:new Date(now-3600000).toISOString(),count:200});
   await center.record([backlog]);
@@ -53,7 +53,7 @@ test('collector health requires a fresh heartbeat and reflects source failures i
 });
 
 test('email explains frozen evidence, Vietnam time, source and Studio context without copying unknown metadata', () => {
-  const mail=renderSecurityAlert({ip:'180.93.113.87',score:20,event_count:20,signals:{rate_limit:20},
+  const mail=renderSecurityAlert({ip:'192.0.2.87',score:20,event_count:20,signals:{rate_limit:20},
     detected_at:'2026-12-13T04:39:00Z',window_started:'2026-12-13T04:34:00Z',window_ends_at:'2026-12-13T04:39:00Z',
     sources:{nginx:20,PRIVATE:1},routes:{'/nginx/studio-check':20,'/api/private?token=PRIVATE':1},snapshot_version:2},'https://keynest.store');
   assert.match(mail.textContent,/11:39:00/);

@@ -405,7 +405,11 @@ ufw status verbose
 
 [security-center.js](../server/security-center.js), [security-alerts.js](../server/security-alerts.js), [ip-access.js](../server/ip-access.js) và migrations 061–063 ghi nhận dấu hiệu, cộng điểm, xếp hàng mail và thao tác admin. [collect_waf.py](ids/collect_waf.py) đọc log đã chọn, gửi event WAF/Nginx qua Unix socket, không mở TCP ingestion công khai.
 
-**Bản nâng cấp ngày 13/12/2026:** [migration 069](../supabase/migrations/069_ids_accuracy.sql) đã được quản trị viên xác nhận áp dụng trên self-host, qua kiểm tra quyền và các hàm ngoài IDS giữ nguyên. Backend/bộ thu mới đã được kiểm thử local; cần xác nhận bản release và heartbeat trên VPS trước khi ghi cả ba phần đang hoạt động. Áp dụng DB trước backend, sau đó cập nhật bản bộ thu tại `/usr/local/lib/keynest-ids/collect_waf.py`; chỉ push code chưa thay bản bộ thu được cài riêng trên VPS.
+**Bản nâng cấp ngày 13/12/2026:** [migration 069](../supabase/migrations/069_ids_accuracy.sql) đã được quản trị viên xác nhận áp dụng trên self-host, qua kiểm tra quyền và các hàm ngoài IDS giữ nguyên. Backend `2049933` đã qua CI và deploy; quản trị viên xác nhận timer active, heartbeat được backend nhận, hai nguồn WAF/Nginx đều `ok`. Áp dụng DB trước backend, sau đó cập nhật bản bộ thu tại `/usr/local/lib/keynest-ids/collect_waf.py`; chỉ push code chưa thay bản bộ thu được cài riêng trên VPS.
+
+**Ngoại lệ IDS theo yêu cầu quản trị:** `IDS_EXEMPT_IPS` trong môi trường riêng của WEB nhận tối đa 16 địa chỉ host chính xác, không nhận subnet/CIDR. Backend chuẩn hóa địa chỉ, bỏ sự kiện từ các IP này trước khi ghi IDS; bộ thu nhận xác nhận để không gửi lại vô hạn. Báo cáo lọc cả dữ liệu cũ ở database trước phân trang, gồm danh sách IP, sự kiện và hàng đợi cảnh báo; không gửi danh sách ngoại lệ ra trình duyệt. Danh sách IP chỉ hiện điểm hiện tại lớn hơn 0, tổng số và phân trang tính trên cùng bộ lọc. Bằng chứng cũ vẫn được giữ riêng trong DB/log theo lịch lưu trữ.
+
+[Migration 071](../supabase/migrations/071_ids_exempt_mail.sql) cho phép worker hủy email cũ của IP ngoại lệ bằng đúng claim đang giữ; trạng thái là `cancelled`, không giả `sent` và không gửi tới nhà cung cấp. Cài 071 và cấu hình riêng trước khi triển khai backend mới, dùng [apply-exemption.py](ids/apply-exemption.py) có sao lưu và transaction kiểm tra quyền/owner. Ngoại lệ chỉ áp dụng IDS: WAF, rate limit, ban IP và xác thực vẫn giữ nguyên. Máy chủ nội bộ vẫn có thể phát sinh request bất thường; đây là vùng được chủ động miễn giám sát IDS, không phải bằng chứng IP đó an toàn tuyệt đối.
 
 | Cách phân loại và tính điểm mới | Ý nghĩa khi đọc cảnh báo |
 | --- | --- |
@@ -481,6 +485,10 @@ curl -sS --max-time 15 -D - -o /dev/null https://db.keynest.store/project/defaul
 ```
 
 **Tiêu chí hoàn tất:** root, `/project/*`, `/api/platform/*` và asset Studio phải bị gate khi chưa có quyền admin, kể cả đã nhớ Basic; đủ gate rồi vẫn cần Basic. Các API `/auth/v1`, `/rest/v1`, `/storage/v1`, `/realtime/v1`, `/functions/v1`, `/graphql/v1` tiếp tục dùng xác thực Supabase bình thường. Lỗi xác minh quyền không được tự mở Studio.
+
+**SQL Editor ngày 13/12/2026:** quản trị viên đã chạy [migration 070](../supabase/migrations/070_studio_app_ownership.sql) qua bộ cài có kiểm tra rollback. Các đối tượng ứng dụng trong schema `public` được chuẩn hóa owner về role Studio `postgres`, giữ quyền browser/service và định nghĩa SQL; không cấp superuser hoặc đổi owner schema Auth. Lỗi xác minh trước đó do chặn nhầm IP kết nối từ self-host; sau bỏ ban, kiểm tra đường xác minh đã đạt. Ban IP vẫn áp dụng cho kết nối này, kể cả khi cấu hình ngoại lệ IDS.
+
+Cloudflare proxy cho bản ghi `db` đã được bật và xác minh qua DNS/HTTP công khai. Điều này che IP origin trong kết quả DNS hiện tại; địa chỉ đã công khai trước đây có thể còn trong lịch sử. Chưa xác nhận Tunnel hoặc hạn chế truy cập trực tiếp origin, nên chưa ghi các lớp đó là đã triển khai. Công cụ chẩn đoán nhận IP qua tham số riêng thay vì lưu IP production trong mã nguồn.
 
 ### 27. Kiểm tra dependency và CI trước triển khai
 

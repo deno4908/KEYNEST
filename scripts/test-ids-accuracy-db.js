@@ -44,12 +44,12 @@ export async function testIdsAccuracyDb(db) {
     assert.equal(claim.payload.email,'current-ids@example.test');assert.equal(claim.payload.score,20);
     assert.deepEqual(claim.payload.sources,{app:5});assert.deepEqual(claim.payload.routes,{'/api/auth/*':5});
     assert.equal(await scalar('select finish_security_alert_email($1,$2,true)',[claim.id,claim.claim_token]),true);
-    const observation=event({ip:'180.93.113.87',source:'waf',kind:'waf_observation',route:'/waf',count:1000,rule_ids:[930120]});
+    const observation=event({ip:'192.0.2.87',source:'waf',kind:'waf_observation',route:'/waf',count:1000,rule_ids:[930120]});
     await record([observation]);
-    assert.equal(await scalar("select score from ids_incident_live where ip='180.93.113.87'"),0);
+    assert.equal(await scalar("select score from ids_incident_live where ip='192.0.2.87'"),0);
     const before=await scalar('select count(*)::int from security_alert_emails');
-    await record([event({ip:'180.93.113.87',source:'waf',kind:'waf_match',route:'/waf',count:4,rule_ids:[930120]})]);
-    assert.equal(await scalar("select score from ids_incident_live where ip='180.93.113.87'"),24,'Confirmed WAF blocks are not exempted by server IP');
+    await record([event({ip:'192.0.2.87',source:'waf',kind:'waf_match',route:'/waf',count:4,rule_ids:[930120]})]);
+    assert.equal(await scalar("select score from ids_incident_live where ip='192.0.2.87'"),24,'Confirmed WAF blocks are not exempted by server IP');
     assert.ok(await scalar('select count(*)::int from security_alert_emails')>before);
     await reject([event({source:'nginx',kind:'auth_failure',route:'/nginx/api'})]);
     await reject([event({source:'app',kind:'waf_match'})]);
@@ -57,7 +57,7 @@ export async function testIdsAccuracyDb(db) {
     await reject([event({observed_at:await ago(86401)})]);
     await reject([event({observed_at:await ago(-301)})]);
     await db.exec('set local role service_role');
-    assert.equal(await scalar("select score from ids_incident_live where ip='180.93.113.87'"),24);
+    assert.equal(await scalar("select score from ids_incident_live where ip='192.0.2.87'"),24);
     await db.exec('reset role');
     for (const role of ['anon','authenticated']) {
       assert.equal(await scalar("select has_table_privilege($1,'ids_incident_live','SELECT')",[role]),false);
@@ -72,5 +72,19 @@ export async function testIdsAccuracyDb(db) {
     const cancelled=await row('select status,last_error from security_alert_emails where id=$1',[legacy]);
     assert.equal(cancelled.status,'cancelled');assert.equal(cancelled.last_error,'legacy_snapshot_unavailable');
     assert.equal(await scalar("select count(*)::int from security_alert_emails where status='sent'"),1);
+    // Exact-IP exceptions cancel old mail without lying about delivery or
+    // allowing a stale worker to cancel somebody else's lease.
+    const exemptJob=randomUUID(),lease=randomUUID();
+    await db.query("insert into security_alert_emails(id,incident_id,recipient_id,status,claim_token,lease_until,attempts,snapshot) values($1,$2,$3,'sending',$4,now()+interval '2 minutes',1,$5)",
+      [exemptJob,incident.id,admin,lease,JSON.stringify(job.snapshot)]);
+    await db.exec('set local role service_role');
+    assert.equal(await scalar("select finish_security_alert_email($1,$2,false,'ids_exempt_ip')",[exemptJob,randomUUID()]),false);
+    assert.equal(await scalar("select finish_security_alert_email($1,$2,false,'ids_exempt_ip')",[exemptJob,lease]),true);
+    assert.equal(await scalar("select finish_security_alert_email($1,$2,true)",[exemptJob,lease]),false);
+    await db.exec('reset role');
+    const suppressed=await row('select status,sent_at,claim_token,lease_until,last_error from security_alert_emails where id=$1',[exemptJob]);
+    assert.deepEqual(suppressed,{status:'cancelled',sent_at:null,claim_token:null,lease_until:null,last_error:'ids_exempt_ip'});
+    assert.equal(await scalar("select count(*)::int from claim_security_alert_email()"),0);
+    for(const role of ['anon','authenticated']) assert.equal(await scalar("select has_function_privilege($1,'finish_security_alert_email(uuid,uuid,boolean,text)','EXECUTE')",[role]),false);
   } finally { await db.exec('rollback'); }
 }

@@ -5,6 +5,7 @@ import argparse
 import collections
 import datetime as dt
 import json
+import ipaddress
 import os
 import re
 import stat
@@ -12,13 +13,13 @@ import subprocess
 import sys
 from pathlib import Path
 
-TARGET_IP = "180.93.113.87"
 MAX_LOG_BYTES = 8 * 1024 * 1024
 
 NODE_CHECK = r"""
 import fs from 'node:fs';
 import path from 'node:path';
 import {createRequire} from 'node:module';
+import {isIP} from 'node:net';
 const stop = code => { const error = new Error(); error.safeCode = code; throw error; };
 const number = value => Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : 0;
 const stamp = value => value && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null;
@@ -30,6 +31,7 @@ const errorLabel = value => !value ? 'none' : /^provider_http_[1-5][0-9]{2}$/.te
   ['provider_network_or_invalid_recipient','provider_network_or_timeout','worker_lease_exhausted'].includes(value) ? value : 'other';
 try {
   const input = JSON.parse(fs.readFileSync(0, 'utf8'));
+  if (!isIP(input.selfhost_ip)) stop('INVALID_SELFHOST_IP');
   const require = createRequire(path.join(process.cwd(), 'package.json'));
   const {parse} = require('dotenv');
   const {createClient} = require('@supabase/supabase-js');
@@ -63,7 +65,7 @@ try {
     return {rows,truncated:true};
   };
   const settings = (await read(client.from('security_settings').select('ids_email_enabled,ids_threshold,ids_window_seconds,ids_email_cooldown_minutes').limit(1), 'SETTINGS_READ_FAILED'))[0];
-  const incident = (await read(client.from('ids_incidents').select('id,score,event_count,status,last_seen,window_started,last_alert_at').eq('ip','180.93.113.87').limit(1), 'INCIDENT_READ_FAILED'))[0];
+  const incident = (await read(client.from('ids_incident_live').select('id,score,event_count,status,last_seen,window_started,last_alert_at').eq('ip',input.selfhost_ip).limit(1), 'INCIDENT_READ_FAILED'))[0];
   let events = {rows:[],truncated:false};
   if (incident) events = await page(() => client.from('ids_events').select('id,source,kind,route,count,rule_ids,created_at').eq('incident_id',incident.id).gte('created_at',since).order('created_at',{ascending:false}).order('id'), 'EVENT_READ_FAILED');
   const groups = new Map();
@@ -158,20 +160,24 @@ def read_tail(path):
         return stream.read(MAX_LOG_BYTES).decode("utf-8", "replace"), bool(start)
 
 
-ACCESS = re.compile(r'^((?:::ffff:)?180\.93\.113\.87)\s+(?:\S+\s+){0,3}\[([^\]]+)\]\s+"[A-Z]+\s+(\S+)\s+HTTP/[0-9.]+"\s+([1-5][0-9]{2})\s')
-LIMIT = re.compile(r'^(?P<time>\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}) \[(?:warn|error)\] \d+#\d+: \*\d+ limiting (?:requests, excess: [0-9.]+ by zone "(?P<zone>keynest_api|keynest_webhooks|keynest_studio_check)"|connections by zone "(?P<connections>keynest_connections)"), client: (?:::ffff:)?180\.93\.113\.87, server: (?:www\.)?keynest\.store,')
+ACCESS = r'^(__TARGET_IP__)\s+(?:\S+\s+){0,3}\[([^\]]+)\]\s+"[A-Z]+\s+(\S+)\s+HTTP/[0-9.]+"\s+([1-5][0-9]{2})\s'
+LIMIT = r'^(?P<time>\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}) \[(?:warn|error)\] \d+#\d+: \*\d+ limiting (?:requests, excess: [0-9.]+ by zone "(?P<zone>keynest_api|keynest_webhooks|keynest_studio_check)"|connections by zone "(?P<connections>keynest_connections)"), client: __TARGET_IP__, server: (?:www\.)?keynest\.store,'
 
 
-def summarize_logs(access_texts, error_texts, now=None, timezone=None):
+def summarize_logs(access_texts, error_texts, now=None, timezone=None, *, target_ip):
+    address = ipaddress.ip_address(target_ip)
+    target = ('(?:::ffff:)?' if address.version==4 else '')+re.escape(str(address))
+    access_pattern = re.compile(ACCESS.replace('__TARGET_IP__',target))
+    limit_pattern = re.compile(LIMIT.replace('__TARGET_IP__',target))
     now = now or dt.datetime.now(dt.timezone.utc)
     cutoff = now - dt.timedelta(hours=48)
     access, limits = collections.Counter(), collections.Counter()
     unmatched = 0
     for text in access_texts:
         for line in text.splitlines():
-            match = ACCESS.match(line)
+            match = access_pattern.match(line)
             if not match:
-                if re.match(r'^(?:::ffff:)?180\.93\.113\.87\s', line):
+                if re.match('^'+target+r'\s', line):
                     unmatched += 1
                 continue
             try:
@@ -183,7 +189,7 @@ def summarize_logs(access_texts, error_texts, now=None, timezone=None):
                 access[(when.strftime("%Y-%m-%dT%H"), category(match[3]), int(match[4]))] += 1
     for text in error_texts:
         for line in text.splitlines():
-            match = LIMIT.match(line)
+            match = limit_pattern.match(line)
             if not match:
                 continue
             try:
@@ -204,7 +210,7 @@ def summarize_logs(access_texts, error_texts, now=None, timezone=None):
             "groups_omitted": max(0, len(access_groups)-60)+max(0, len(limit_groups)-60), "unparsed_target_access_lines": unmatched}
 
 
-def nginx_diagnostics():
+def nginx_diagnostics(target_ip):
     result = run(["nginx", "-T"])
     if result.returncode:
         return {"available": False}
@@ -238,7 +244,7 @@ def nginx_diagnostics():
                 counts[kind] += 1
             except (OSError, ValueError):
                 continue
-    report = summarize_logs(texts["access"], texts["error"])
+    report = summarize_logs(texts["access"], texts["error"],target_ip=target_ip)
     # Only selected numeric declarations; do not echo raw Nginx configuration.
     rates = [{"zone": z, "rate": r} for z, r in re.findall(r'limit_req_zone\s+[^;]+?zone=(keynest_api|keynest_webhooks|keynest_studio_check):[^;]+?rate=(\d+r/[sm])\s*;', dump)]
     uses = [{"zone": z, "burst": int(b or 0), "nodelay": bool(n)} for z, b, n in re.findall(r'\blimit_req\s+zone=(keynest_api|keynest_webhooks|keynest_studio_check)(?:\s+burst=(\d+))?(?:\s+(nodelay))?\s*;', dump)]
@@ -261,6 +267,7 @@ def worker_diagnostics():
 
 def main():
     options = argparse.ArgumentParser(description=__doc__)
+    options.add_argument('--selfhost-ip', required=True, type=lambda value:str(ipaddress.ip_address(value)),help='Exact host IP from private administration configuration; never printed.')
     options.add_argument('--email-job-id', help='Optional idempotency UUID from the email source; not printed in reports.')
     args = options.parse_args()
     if args.email_job_id and not re.fullmatch(r'[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}',args.email_job_id):
@@ -274,11 +281,11 @@ def main():
         raise RuntimeError("WEB_RUNTIME_NOT_FOUND")
     process_env = dict(item.split("=", 1) for item in Path(f"/proc/{pid}/environ").read_bytes().decode("utf-8").split("\0") if "=" in item)
     result = subprocess.run(["node", "--input-type=module", "-e", NODE_CHECK], cwd=runtime,
-        input=json.dumps({"process_env": process_env,"email_job_id":args.email_job_id}), capture_output=True, text=True, encoding="utf-8", timeout=240)
+        input=json.dumps({"process_env": process_env,"email_job_id":args.email_job_id,"selfhost_ip":args.selfhost_ip}), capture_output=True, text=True, encoding="utf-8", timeout=240)
     report = json.loads(result.stdout)
     if result.returncode or report.get("read_only") is not True:
         raise RuntimeError(report.get("reason", "DATABASE_CHECK_FAILED"))
-    for name, check in (("nginx", nginx_diagnostics), ("worker_logs", worker_diagnostics)):
+    for name, check in (("nginx", lambda:nginx_diagnostics(args.selfhost_ip)), ("worker_logs", worker_diagnostics)):
         try:
             report[name] = check()
         except (OSError, subprocess.SubprocessError, ValueError):

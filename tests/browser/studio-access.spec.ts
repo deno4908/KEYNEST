@@ -39,3 +39,20 @@ test('Studio page refuses a grant response that redirects outside the configured
   await expect(page.getByRole('alert')).toHaveText('Địa chỉ Studio không hợp lệ.');
   await expect(page).toHaveURL('/admin/studio');
 });
+
+test('Studio portal explains direct or expired-tab access and distinguishes an IP ban from an expired grant',async({page})=>{
+  let exchanges=0;
+  await page.route('https://db.keynest.store/**',route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(path==='/_keynest/exchange') {exchanges++;return route.fulfill({status:403,json:{code:'IP_BANNED',error:'PRIVATE'}});}
+    const name=path.endsWith('.css')?'access.css':path.endsWith('.js')?'access.js':'access.html';
+    return route.fulfill({body:readFileSync('deploy/studio/'+name),contentType:name.endsWith('.css')?'text/css':name.endsWith('.js')?'application/javascript':'text/html'});
+  });
+  await page.goto('https://db.keynest.store/project/default/sql');
+  await expect(page.getByRole('status')).toContainText('chưa được xác minh hoặc đã hết hạn sau 15 phút');
+  expect(exchanges).toBe(0);
+  await page.goto('https://db.keynest.store/_keynest/access#grant=fixture');
+  await expect(page.getByRole('status')).toContainText('đang bị chặn IP');
+  await expect(page.getByRole('status')).not.toContainText('PRIVATE');
+  expect(new URL(page.url()).hash).toBe('');
+});

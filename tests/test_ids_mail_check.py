@@ -15,14 +15,14 @@ spec.loader.exec_module(checker)
 class IdsMailDiagnosticsTests(unittest.TestCase):
     def test_access_summary_separates_studio_429_and_removes_private_fields(self):
         logs = '\n'.join([
-            '180.93.113.87 - - [13/Dec/2026:11:39:00 +0700] "GET /api/studio-gate/check?secret=PRIVATE HTTP/1.1" 429 20 "-" "PRIVATE-UA"',
-            '180.93.113.87 - - [13/Dec/2026:11:39:01 +0700] "GET /api/studio-gate/check HTTP/2.0" 403 20 "-" "PRIVATE-UA"',
-            '180.93.113.87 - - [13/Dec/2026:11:39:02 +0700] "POST /api/orders/PRIVATE-ID HTTP/1.1" 200 20 "-" "PRIVATE-UA"',
+            '192.0.2.87 - - [13/Dec/2026:11:39:00 +0700] "GET /api/studio-gate/check?secret=PRIVATE HTTP/1.1" 429 20 "-" "PRIVATE-UA"',
+            '192.0.2.87 - - [13/Dec/2026:11:39:01 +0700] "GET /api/studio-gate/check HTTP/2.0" 403 20 "-" "PRIVATE-UA"',
+            '192.0.2.87 - - [13/Dec/2026:11:39:02 +0700] "POST /api/orders/PRIVATE-ID HTTP/1.1" 200 20 "-" "PRIVATE-UA"',
             '198.51.100.10 - - [13/Dec/2026:11:39:03 +0700] "GET /api/studio-gate/check HTTP/1.1" 429 20 "-" "PRIVATE-UA"',
-            '180.93.113.87.attacker.invalid - - [13/Dec/2026:11:39:03 +0700] "GET /api/studio-gate/check HTTP/1.1" 429 20 "-" "PRIVATE-UA"',
-            '180.93.113.87 - - [01/Dec/2026:11:39:03 +0700] "GET /api/studio-gate/check HTTP/1.1" 429 20 "-" "PRIVATE-UA"',
+            '192.0.2.87.attacker.invalid - - [13/Dec/2026:11:39:03 +0700] "GET /api/studio-gate/check HTTP/1.1" 429 20 "-" "PRIVATE-UA"',
+            '192.0.2.87 - - [01/Dec/2026:11:39:03 +0700] "GET /api/studio-gate/check HTTP/1.1" 429 20 "-" "PRIVATE-UA"',
         ])
-        report = checker.summarize_logs([logs], [], dt.datetime(2026, 12, 13, 5, tzinfo=dt.timezone.utc))
+        report = checker.summarize_logs([logs], [], dt.datetime(2026, 12, 13, 5, tzinfo=dt.timezone.utc),target_ip='192.0.2.87')
         self.assertEqual(sum(row['count'] for row in report['access_groups']), 3)
         self.assertIn({'hour_utc': '2026-12-13T04', 'route_group': 'studio_check', 'status': 429, 'count': 1}, report['access_groups'])
         self.assertNotIn('PRIVATE', json.dumps(report))
@@ -30,23 +30,23 @@ class IdsMailDiagnosticsTests(unittest.TestCase):
 
     def test_nginx_limit_requires_real_prefix_and_target_client(self):
         prefix = '2026/12/13 11:39:00 [error] 42#42: *100 '
-        good = prefix + 'limiting requests, excess: 10.200 by zone "keynest_api", client: 180.93.113.87, server: keynest.store, request: "GET /api/studio-gate/check?PRIVATE HTTP/2.0", host: "keynest.store"'
-        fake = prefix + 'unrelated error, client: 198.51.100.10, server: keynest.store, request: "GET /?limiting requests, excess: 10.200 by zone \"keynest_api\", client: 180.93.113.87 HTTP/1.1"'
+        good = prefix + 'limiting requests, excess: 10.200 by zone "keynest_api", client: 192.0.2.87, server: keynest.store, request: "GET /api/studio-gate/check?PRIVATE HTTP/2.0", host: "keynest.store"'
+        fake = prefix + 'unrelated error, client: 198.51.100.10, server: keynest.store, request: "GET /?limiting requests, excess: 10.200 by zone \"keynest_api\", client: 192.0.2.87 HTTP/1.1"'
         delayed = good.replace('limiting requests, excess:', 'delaying request, excess:')
         now=dt.datetime(2026,12,13,5,tzinfo=dt.timezone.utc)
         vn=dt.timezone(dt.timedelta(hours=7))
-        report = checker.summarize_logs([], ['\n'.join([good, fake, delayed])], now, timezone=vn)
+        report = checker.summarize_logs([], ['\n'.join([good, fake, delayed])], now, timezone=vn,target_ip='192.0.2.87')
         self.assertEqual(len(report['limit_groups']), 1)
         self.assertEqual(report['limit_groups'][0]['count'], 1)
         self.assertEqual(report['limit_groups'][0]['route_group'], 'studio_check')
         self.assertEqual(report['limit_groups'][0]['hour_utc'], '2026-12-13T04')
-        utc_report=checker.summarize_logs([], [good.replace('11:39:00','04:39:00')], now, timezone=dt.timezone.utc)
+        utc_report=checker.summarize_logs([], [good.replace('11:39:00','04:39:00')], now, timezone=dt.timezone.utc,target_ip='192.0.2.87')
         self.assertEqual(utc_report['limit_groups'],report['limit_groups'])
         self.assertNotIn('PRIVATE', json.dumps(report))
 
     def test_compact_access_format_with_one_identity_field(self):
-        line = '180.93.113.87 - [13/Dec/2026:11:39:00 +0700] "GET /api/studio-gate/check HTTP/2.0" 403 20 "PRIVATE"'
-        report = checker.summarize_logs([line], [], dt.datetime(2026,12,13,5,tzinfo=dt.timezone.utc))
+        line = '192.0.2.87 - [13/Dec/2026:11:39:00 +0700] "GET /api/studio-gate/check HTTP/2.0" 403 20 "PRIVATE"'
+        report = checker.summarize_logs([line], [], dt.datetime(2026,12,13,5,tzinfo=dt.timezone.utc),target_ip='192.0.2.87')
         self.assertEqual(report['unparsed_target_access_lines'],0)
         self.assertEqual(report['access_groups'][0]['route_group'],'studio_check')
         self.assertEqual(report['access_groups'][0]['status'],403)
@@ -80,7 +80,7 @@ globalThis.fetch = async (address, options={}) => {
   const table=url.pathname.split('/').at(-1);
   let data;
   if (table==='security_settings') data=[{ids_email_enabled:true,ids_threshold:20,ids_window_seconds:300,ids_email_cooldown_minutes:60}];
-  else if (table==='ids_incidents') data=[{id:'PRIVATE-INCIDENT',score:185,event_count:185,status:'open',last_seen:stamp(0),window_started:stamp(30)}];
+  else if (table==='ids_incident_live') data=[{id:'PRIVATE-INCIDENT',score:185,event_count:185,status:'open',last_seen:stamp(0),window_started:stamp(30)}];
   else if (table==='ids_events') data=[{id:'PRIVATE-EVENT',source:'nginx',kind:'rate_limit',route:'/nginx/api',count:185,created_at:stamp(5)},
     {id:'PRIVATE-EVENT2',source:'PRIVATE-SOURCE',kind:'PRIVATE-KIND',route:'/api/PRIVATE-PATH',count:2,created_at:stamp(5)}];
   else if (table==='security_alert_emails' && url.searchParams.has('id')) data=[{id:'PRIVATE-JOB',incident_id:'PRIVATE-INCIDENT',status:'sent',attempts:1,created_at:stamp(40),sent_at:stamp(35)}];
@@ -94,7 +94,7 @@ globalThis.fetch = async (address, options={}) => {
 };
 '''
             result = subprocess.run(['node', '--input-type=module', '-e', prefix+checker.NODE_CHECK], cwd=runtime,
-                input=json.dumps({'process_env': process_env or {},'email_job_id':'11111111-1111-4111-8111-111111111111'}), capture_output=True, text=True, encoding='utf-8', timeout=30)
+                input=json.dumps({'process_env': process_env or {},'email_job_id':'11111111-1111-4111-8111-111111111111','selfhost_ip':'192.0.2.87'}), capture_output=True, text=True, encoding='utf-8', timeout=30)
             self.assertNotIn('PRIVATE', result.stdout)
             self.assertNotIn('PRIVATE', result.stderr)
             return result.returncode, json.loads(result.stdout)

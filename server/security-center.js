@@ -1,9 +1,10 @@
 import { Router } from 'express';
 import { createHash, randomUUID } from 'node:crypto';
-import { isIP } from 'node:net';
 import { z } from 'zod';
 import { AppError } from './security.js';
 import { idsPoints, idsWindow, idsIncidentState } from '../shared/ids-policy.js';
+import { canonicalIp,isIdsExempt } from './ids-identity.js';
+export { canonicalIp } from './ids-identity.js';
 
 export const securitySettingsInput = z.object({
   password_expiry_enabled: z.boolean(), password_max_age_days: z.number().int().min(0).max(365),
@@ -11,17 +12,6 @@ export const securitySettingsInput = z.object({
   ids_window_seconds: z.number().int().min(60).max(3600), ids_email_cooldown_minutes: z.number().int().min(15).max(1440),
 }).strict();
 const kinds = Object.keys(idsPoints);
-export const canonicalIp = value => {
-  if (typeof value !== 'string') return null;
-  const normalized = value.startsWith('::ffff:') && isIP(value.slice(7)) === 4 ? value.slice(7) : value;
-  if (!isIP(normalized) || normalized.includes('%')) return null;
-  if (!normalized.includes(':')) return normalized;
-  const compressed = new URL(`http://[${normalized}]/`).hostname.slice(1, -1);
-  const mapped = /^::ffff:([a-f0-9]{1,4}):([a-f0-9]{1,4})$/.exec(compressed);
-  if (!mapped) return compressed;
-  const high = parseInt(mapped[1], 16), low = parseInt(mapped[2], 16);
-  return `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`;
-};
 export const idsEventInput = z.object({
   id: z.string().regex(/^[a-f0-9]{64}$/), ip: z.string().transform(canonicalIp).refine(Boolean),
   source: z.enum(['app', 'waf', 'nginx']), kind: z.enum(kinds),
@@ -49,6 +39,9 @@ export function classifyIdsResponse(req, status) {
 
 export function createSecurityCenter({ store, config, ipAccess, clock = Date.now, logger = console }) {
   const demo = !!store.db, pending = new Map();
+  const exempt = ip => isIdsExempt(ip,config.idsExemptIps);
+  const excludeIps = (request,column='ip') => config.idsExemptIps?.length
+    ? request.not(column,'in',`(${config.idsExemptIps.join(',')})`) : request;
   let flushing = false, dropped = 0, nextFlushAt = 0, nextPruneAt = 0, lastFlush = null, unavailable = false;
   let lastHeartbeat = null;
   const heartbeat = report => { lastHeartbeat = { ...report, received_at: new Date(clock()).toISOString() }; };
@@ -77,7 +70,9 @@ export function createSecurityCenter({ store, config, ipAccess, clock = Date.now
       : query(store.client.from('security_settings').select('*').eq('singleton', true).single());
   }
   async function record(events) {
-    const batch = z.array(idsEventInput).max(100).parse(events);
+    const batch = z.array(idsEventInput).max(100).parse(events).filter(event=>!exempt(event.ip));
+    // Acknowledge filtered collector batches without retrying or writing evidence.
+    if (!batch.length) return 0;
     if (!demo) return query(store.client.rpc('record_ids_events', { p_events: batch }));
     const policy = await settings();
     for (const event of batch) if (Date.parse(event.observed_at)>clock()+300000 || Date.parse(event.observed_at)<clock()-86400000)
@@ -106,7 +101,7 @@ export function createSecurityCenter({ store, config, ipAccess, clock = Date.now
   }
   function enqueue(req, kind) {
     const ip = canonicalIp(req.ip || req.socket?.remoteAddress);
-    if (!ip || !kinds.includes(kind)) return;
+    if (!ip || exempt(ip) || !kinds.includes(kind)) return;
     const path = requestPath(req);
     const route = path === '/api/studio-gate/check' ? path : /^\/api\/admin(?:\/|$)/.test(path) ? '/api/admin/*'
       : /^\/api\/auth(?:\/|$)/.test(path) ? '/api/auth/*' : /^\/api\/seller(?:\/|$)/.test(path) ? '/api/seller/*'
@@ -165,22 +160,25 @@ export function createSecurityCenter({ store, config, ipAccess, clock = Date.now
       const rows = store.db.ids_incidents.map(row => {
         const window = idsWindow(store.db.ids_events.filter(event => event.incident_id === row.id),clock(),policy.ids_window_seconds);
         return { ...row,...window,status:idsIncidentState(row,window,policy.ids_threshold) };
-      }).filter(row => status === 'all' || row.status === status);
+      }).filter(row => row.score>0 && !exempt(row.ip) && (status === 'all' || row.status === status));
       incidents = rows.slice((page - 1) * 25, page * 25); total = rows.length;
-      alerts = []; events = store.db.ids_events.slice(-30).reverse();
+      alerts = []; events = store.db.ids_events.filter(row=>!exempt(row.ip || store.db.ids_incidents.find(i=>i.id===row.incident_id)?.ip)).slice(-30).reverse();
       wafSeen = store.db.ids_events.some(row => row.source === 'waf');
     } else {
-      let list = store.client.from('ids_incident_live').select('*', { count: 'exact' }).order('last_seen', { ascending: false });
+      let list = excludeIps(store.client.from('ids_incident_live').select('*', { count: 'exact' }).gt('score',0)).order('last_seen', { ascending: false });
       if (status !== 'all') list = list.eq('status', status);
       const result = await list.range((page - 1) * 25, page * 25 - 1);
       if (result.error) throw ['42P01','PGRST205'].includes(result.error.code) ? setupError() : new AppError('Không tải được các IP nghi vấn.', 503);
       incidents = result.data; total = result.count;
-      alerts = await query(store.client.from('security_alert_emails').select('id,incident_id,status,attempts,last_error,created_at,sent_at').order('created_at', { ascending: false }).limit(30));
-      events = (await query(store.client.from('ids_events').select('id,incident_id,source,kind,route,count,rule_ids,created_at,received_at,incident:ids_incidents(ip)').order('created_at', { ascending: false }).limit(30)))
+      alerts = (await query(excludeIps(store.client.from('security_alert_emails').select('id,incident_id,status,attempts,last_error,created_at,sent_at,incident:ids_incidents!inner(ip)'),'incident.ip')
+        .order('created_at', { ascending: false }).limit(30))).map(({incident,...alert})=>alert);
+      events = (await query(excludeIps(store.client.from('ids_events').select('id,incident_id,source,kind,route,count,rule_ids,created_at,received_at,incident:ids_incidents!inner(ip)'),'incident.ip')
+        .order('created_at', { ascending: false }).limit(30)))
         .map(({incident,...event}) => ({...event,ip:canonicalIp(incident?.ip)}));
       wafSeen = (await query(store.client.from('ids_events').select('id').eq('source', 'waf').limit(1))).length > 0;
     }
-    res.json({ settings: policy, incidents: incidents.map(row => ({ ...row, ban: ipAccess?.lookup(row.ip) || null })), total, page, alerts, events,
+    res.json({ settings: policy, incidents: incidents.map(row => ({...row,ban:ipAccess?.lookup(row.ip) || null})),
+      total, page, alerts, events,
       ip_access: ipAccess?.status(req.ip),
       collector: { pending: pending.size, dropped, last_flush: lastFlush, unavailable, ...collectorHealth(),
         waf_connected: collectorHealth().connected && lastHeartbeat?.waf === 'ok', waf_ever_seen: wafSeen, socket_enabled: !!config.idsSocket },

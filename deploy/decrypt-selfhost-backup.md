@@ -31,10 +31,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ".\.data\keynest-migration-2
 Khi hiện:
 
 ```text
-root@110.172.29.103's password:
+root@<VPS_WEB>'s password:
 ```
 
-Nhập **mật khẩu SSH/root của VPS WEB `110.172.29.103`**, rồi Enter. Khi gõ không hiện ký tự là bình thường. Nếu nhập sai và được hỏi lại, nhập lại mật khẩu của đúng VPS đó.
+Nhập **mật khẩu SSH/root của VPS WEB `<VPS_WEB>`**, rồi Enter. Khi gõ không hiện ký tự là bình thường. Nếu nhập sai và được hỏi lại, nhập lại mật khẩu của đúng VPS đó.
 
 Thành công sẽ hiện:
 
@@ -149,7 +149,7 @@ Nếu chỉ muốn lấy các file backup gốc, có thể chạy thêm `--no-sq
 
 | Bạn thấy gì? | Làm gì tiếp? |
 | --- | --- |
-| `Permission denied` khi lấy khóa | Nhập lại mật khẩu root của **VPS WEB `110.172.29.103`** |
+| `Permission denied` khi lấy khóa | Nhập lại mật khẩu root của **VPS WEB `<VPS_WEB>`** |
 | `A recovery key already exists` | Khóa đã có trên máy; sang bước 3 |
 | Không tìm thấy file backup | Dùng **Copy as path** ở đúng file `.age` và dán lại khi Python hỏi |
 | `no identity matched` | File khóa không khớp backup; cần đúng khóa gốc lúc tạo backup |

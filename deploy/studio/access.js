@@ -11,12 +11,22 @@ if (grant) {
     headers: { 'Content-Type': 'application/json', 'X-App-Request': 'keynest-studio' },
     body: JSON.stringify({ grant }) })
     .then(async response => {
-      if (!response.ok) throw new Error();
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        const message = body.code === 'IP_BANNED'
+          ? 'Kết nối xác minh Studio đang bị chặn IP. Kiểm tra danh sách IP bị chặn trong trung tâm bảo mật KEYNEST.'
+          : response.status === 429 ? 'Đang có quá nhiều lượt xác minh. Chờ một lát rồi bấm xác minh lại với KEYNEST.'
+          : response.status >= 500 ? 'Máy chủ chưa xác minh được quyền truy cập. Vui lòng thử lại sau.'
+          : 'Quyền truy cập đã hết hạn, đã được dùng hoặc phiên admin không còn hiệu lực. Bấm xác minh với KEYNEST để lấy liên kết mới.';
+        throw new Error(message);
+      }
       window.location.replace('/');
     })
-    .catch(() => {
+    .catch(error => {
       status.className = '';
-      status.textContent = 'Quyền truy cập đã hết hạn hoặc chưa xác minh được. Vui lòng xác minh lại với KEYNEST.';
+      status.textContent = error instanceof TypeError
+        ? 'Không kết nối được máy chủ xác minh. Kiểm tra kết nối rồi xác minh lại với KEYNEST.'
+        : error.message;
       button.removeAttribute('aria-disabled');
     });
-}
+} else status.textContent = 'Phiên Studio chưa được xác minh hoặc đã hết hạn sau 15 phút. Bấm xác minh với KEYNEST để tiếp tục.';

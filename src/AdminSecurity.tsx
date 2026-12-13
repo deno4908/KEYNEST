@@ -507,7 +507,7 @@ export function AdminSecurity() {
                   </div>
                   <span className="security-filter-note">{data.total} IP</span>
                 </div>
-                {data.incidents.length ? (
+                {data.incidents.some(item => item.score > 0) ? (
                   <>
                     <div className="security-table-wrap">
                       <table className="security-incident-table">
@@ -521,7 +521,7 @@ export function AdminSecurity() {
                           </tr>
                         </thead>
                         <tbody>
-                          {data.incidents.map((item) => (
+                          {data.incidents.filter(item => item.score > 0).map((item) => (
                             <tr
                               key={item.id}
                               className={

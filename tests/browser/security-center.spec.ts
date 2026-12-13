@@ -747,15 +747,18 @@ test("IDS context shows Studio sources, event lag and live heartbeat without tru
   const received=new Date().toISOString(),observed=new Date(Date.now()-60000).toISOString();
   await page.route('**/api/admin/security?*',route=>route.fulfill({json:{
     settings:{password_expiry_enabled:false,password_max_age_days:1,ids_email_enabled:true,ids_threshold:20,ids_window_seconds:300,ids_email_cooldown_minutes:60},
-    incidents:[{id:'fixture',ip:'180.93.113.87',status:'open',score:24,event_count:24,signals:{rate_limit:24},rule_ids:[],first_seen:observed,last_seen:observed,
-      window_started:new Date(Date.now()-300000).toISOString(),window_ends_at:received,sources:{nginx:24},routes:{'/nginx/studio-check':24}}],
+    incidents:[{id:'fixture',ip:'192.0.2.87',status:'open',score:24,event_count:24,signals:{rate_limit:24},rule_ids:[],first_seen:observed,last_seen:observed,
+      window_started:new Date(Date.now()-300000).toISOString(),window_ends_at:received,sources:{nginx:24},routes:{'/nginx/studio-check':24}},
+      {id:'expired-fixture',ip:'203.0.113.99',status:'watching',score:0,event_count:200,signals:{},rule_ids:[],first_seen:observed,last_seen:observed,window_started:observed}],
     total:1,page:1,demo:false,mail_configured:true,alerts:[],
-    events:[{id:'fixture-event',incident_id:'fixture',ip:'180.93.113.87',source:'nginx',kind:'rate_limit',route:'/nginx/studio-check',count:24,rule_ids:[],created_at:observed,received_at:received}],
+    events:[{id:'fixture-event',incident_id:'fixture',ip:'192.0.2.87',source:'nginx',kind:'rate_limit',route:'/nginx/studio-check',count:24,rule_ids:[],created_at:observed,received_at:received}],
     collector:{pending:0,dropped:0,last_flush:received,unavailable:false,waf_connected:true,waf_ever_seen:true,socket_enabled:true,
       connected,heartbeat_at:received,sources:{waf:'ok',nginx:'ok'}}
   }}));
   await page.goto('/admin?tab=security');
   const security=page.locator('.security-center');
+  await expect(security.locator('.security-ip-address')).toHaveCount(1);
+  await expect(security.getByText('203.0.113.99',{exact:true})).toHaveCount(0);
   await expect(security.getByText('Đang hoạt động',{exact:true})).toBeVisible();
   await expect(security.getByText('Nguồn: Nginx 24',{exact:true})).toBeVisible();
   await expect(security.getByText('Xác minh quyền Studio: 24',{exact:true})).toBeVisible();

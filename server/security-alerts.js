@@ -1,4 +1,5 @@
 import { idsKindNames, idsSourceNames, idsRouteNames } from '../shared/ids-policy.js';
+import { isIdsExempt } from './ids-identity.js';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g,
   c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -35,6 +36,15 @@ export function createSecurityEmailWorker({ store, config, fetcher = fetch, logg
       for (let n = 0; n < 4; n++) {
         const job = (await store.query(store.client.rpc('claim_security_alert_email')))?.[0];
         if (!job) { nextCheck = monotonicNow() + 5000; break; }
+        if (isIdsExempt(job.payload.ip,config.idsExemptIps)) {
+          // Cancel pre-existing jobs using the claim fence; never call the provider
+          // or report an exempt notification as delivered.
+          const cancelled = await store.query(store.client.rpc('finish_security_alert_email', {
+            p_id:job.id,p_claim:job.claim_token,p_sent:false,p_error:'ids_exempt_ip',
+          }));
+          if (!cancelled) throw new Error('IDS cancellation unconfirmed');
+          continue;
+        }
         let sent = false, error = '';
         try {
           if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(job.payload.email || '')) throw new Error();

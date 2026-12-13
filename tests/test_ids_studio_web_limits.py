@@ -52,7 +52,7 @@ class StudioWebLimitsTests(unittest.TestCase):
         self.assertEqual(candidate.count('location = /api/studio-gate/check'),1)
         self.assertEqual(candidate.count('proxy_set_header X-Forwarded-For $remote_addr;'),2)
         self.assertEqual(candidate.count('proxy_set_header Cookie $http_cookie;'),2)
-        self.assertNotIn('180.93.113.87',candidate)
+        self.assertNotIn('192.0.2.87',candidate)
         self.assertEqual(self.files(),files,'Planning wrote a production-like file')
 
     def test_inherited_other_limits_and_security_directives_are_preserved(self):

@@ -2,6 +2,7 @@ import "dotenv/config";
 import { randomBytes } from "node:crypto";
 import { captchaConfig } from './captcha.js';
 import { tingeeReady } from './tingee.js';
+import { parseIdsExemptIps } from './ids-identity.js';
 export const config = {
   studio: { enabled: process.env.STUDIO_GATE_ENABLED === 'true', origin: 'https://db.keynest.store' },
   receipts: {
@@ -22,6 +23,7 @@ export const config = {
     apiKey: process.env.BREVO_API_KEY || '', sender: process.env.ORDER_RECEIPTS_FROM || '',
   },
   idsSocket: process.env.IDS_SOCKET || '',
+  idsExemptIps: parseIdsExemptIps(process.env.IDS_EXEMPT_IPS || ''),
   signupEmailApi: process.env.SIGNUP_EMAIL_API_ENABLED !== 'false',
   mode: process.env.APP_MODE || "demo",
   production: process.env.NODE_ENV === "production",
