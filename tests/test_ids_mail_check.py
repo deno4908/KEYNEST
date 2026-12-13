@@ -33,10 +33,15 @@ class IdsMailDiagnosticsTests(unittest.TestCase):
         good = prefix + 'limiting requests, excess: 10.200 by zone "keynest_api", client: 180.93.113.87, server: keynest.store, request: "GET /api/studio-gate/check?PRIVATE HTTP/2.0", host: "keynest.store"'
         fake = prefix + 'unrelated error, client: 198.51.100.10, server: keynest.store, request: "GET /?limiting requests, excess: 10.200 by zone \"keynest_api\", client: 180.93.113.87 HTTP/1.1"'
         delayed = good.replace('limiting requests, excess:', 'delaying request, excess:')
-        report = checker.summarize_logs([], ['\n'.join([good, fake, delayed])], dt.datetime(2026, 12, 13, 5, tzinfo=dt.timezone.utc))
+        now=dt.datetime(2026,12,13,5,tzinfo=dt.timezone.utc)
+        vn=dt.timezone(dt.timedelta(hours=7))
+        report = checker.summarize_logs([], ['\n'.join([good, fake, delayed])], now, timezone=vn)
         self.assertEqual(len(report['limit_groups']), 1)
         self.assertEqual(report['limit_groups'][0]['count'], 1)
         self.assertEqual(report['limit_groups'][0]['route_group'], 'studio_check')
+        self.assertEqual(report['limit_groups'][0]['hour_utc'], '2026-12-13T04')
+        utc_report=checker.summarize_logs([], [good.replace('11:39:00','04:39:00')], now, timezone=dt.timezone.utc)
+        self.assertEqual(utc_report['limit_groups'],report['limit_groups'])
         self.assertNotIn('PRIVATE', json.dumps(report))
 
     def test_compact_access_format_with_one_identity_field(self):

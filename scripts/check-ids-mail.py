@@ -162,7 +162,7 @@ ACCESS = re.compile(r'^((?:::ffff:)?180\.93\.113\.87)\s+(?:\S+\s+){0,3}\[([^\]]+
 LIMIT = re.compile(r'^(?P<time>\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}) \[(?:warn|error)\] \d+#\d+: \*\d+ limiting (?:requests, excess: [0-9.]+ by zone "(?P<zone>keynest_api|keynest_webhooks|keynest_studio_check)"|connections by zone "(?P<connections>keynest_connections)"), client: (?:::ffff:)?180\.93\.113\.87, server: (?:www\.)?keynest\.store,')
 
 
-def summarize_logs(access_texts, error_texts, now=None):
+def summarize_logs(access_texts, error_texts, now=None, timezone=None):
     now = now or dt.datetime.now(dt.timezone.utc)
     cutoff = now - dt.timedelta(hours=48)
     access, limits = collections.Counter(), collections.Counter()
@@ -187,7 +187,10 @@ def summarize_logs(access_texts, error_texts, now=None):
             if not match:
                 continue
             try:
-                when = dt.datetime.strptime(match["time"], "%Y/%m/%d %H:%M:%S").astimezone(dt.timezone.utc)
+                when = dt.datetime.strptime(match["time"], "%Y/%m/%d %H:%M:%S")
+                # Nginx error logs use the server's local timezone; fixtures
+                # can state it explicitly instead of inheriting the CI host's.
+                when = (when.replace(tzinfo=timezone) if timezone else when.astimezone()).astimezone(dt.timezone.utc)
             except ValueError:
                 continue
             if cutoff <= when <= now + dt.timedelta(minutes=5):
