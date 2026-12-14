@@ -76,10 +76,10 @@ def nodes(text):
             args = [p[0].strip('"\'') for p in parts[start:index]]
             if delimiter[0] == '{':
                 children, following = read(index + 1, True)
-                result.append(dict(args=args, children=children, body_start=delimiter[2], end=parts[following-1][2]))
+                result.append(dict(args=args, children=children, start=parts[start][1], body_start=delimiter[2], end=parts[following-1][2]))
                 index = following
             elif delimiter[0] == ';':
-                result.append(dict(args=args, children=[], body_start=None, end=delimiter[2]))
+                result.append(dict(args=args, children=[], start=parts[start][1], body_start=None, end=delimiter[2]))
                 index += 1
             else: raise ValueError('NGINX_PARSE')
         if nested: raise ValueError('NGINX_PARSE')

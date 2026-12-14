@@ -490,6 +490,10 @@ curl -sS --max-time 15 -D - -o /dev/null https://db.keynest.store/project/defaul
 
 Cloudflare proxy cho bản ghi `db` đã được bật và xác minh qua DNS/HTTP công khai. Điều này che IP origin trong kết quả DNS hiện tại; địa chỉ đã công khai trước đây có thể còn trong lịch sử. Chưa xác nhận Tunnel hoặc hạn chế truy cập trực tiếp origin, nên chưa ghi các lớp đó là đã triển khai. Công cụ chẩn đoán nhận IP qua tham số riêng thay vì lưu IP production trong mã nguồn.
 
+**Kiểm tra bên ngoài ngày 14/12/2026:** truy cập ẩn danh qua Cloudflare tới root, SQL Editor, Auth Users, API quản trị Studio và asset đều trả 403 kèm portal KEYNEST; internal check trả 404, portal công khai trả 200, Auth health giữ 401 riêng của Supabase. Cùng phép thử kết nối thẳng origin với đúng SNI vẫn tới được Nginx và nhận gate: hiện chưa chặn đường đi vòng Cloudflare. TCP 3000/5432/6543/8000/8080 không truy cập được từ máy kiểm tra; đây là quan sát tại thời điểm thử, không thay cho kiểm tra firewall trên host. HTTPS hiện chưa trả HSTS.
+
+[harden-nginx.py](studio/harden-nginx.py) chuẩn bị TLS 1.2/1.3, HSTS ban đầu 1 ngày, không cache nội dung/asset Studio sau xác thực và một origin HTTP chỉ nghe `127.0.0.1:9080` để nối Tunnel. Header HTTPS được giữ khi đi qua loopback; cổng này vẫn có KEYNEST gate và Basic. Bước chuẩn bị không đổi DNS hay đóng cổng production. Có sao lưu/rollback; kiểm thử Nginx riêng kiểm tra hai lớp đăng nhập, header trên phản hồi thành công/lỗi và lỗi API gốc. Chỉ ghi là đang áp dụng sau khi chạy helper và xác minh HTTP thực tế.
+
 ### 27. Kiểm tra dependency và CI trước triển khai
 
 [.github/workflows/deploy.yml](../.github/workflows/deploy.yml) chạy audit dependency production, test backend, test với Redis/Nginx thật trong môi trường cô lập, kiểm tra SQL và build trước job deploy. Các dependency được khóa trong [package-lock.json](../package-lock.json).
@@ -639,3 +643,22 @@ sshd -T | awk '$1=="permitrootlogin" || $1=="passwordauthentication" || $1=="pub
 ```
 
 Khi lưu ảnh/log minh chứng, ghi ngày giờ, release/commit và tên VPS; che danh tính khách, email/IP, OTP, cookie, bearer, key, mật khẩu và URL khôi phục có token. Dùng tài khoản và dữ liệu test cho các phép thử thay đổi trạng thái.
+
+## Danh sách tăng cường phù hợp Cloudflare Free
+
+Đây là các bước đề xuất từ kết quả trên, chưa phải cấu hình đã được xác minh trong account Cloudflare. [Bộ expression và tham số sẵn để xem xét](cloudflare-security-rules.json) không chứa IP origin, token hoặc thao tác tự ghi lên Cloudflare. Giữ các rule hiện có, thêm từng rule sau khi đối chiếu; Free có tối đa 5 custom rule, không dùng toán tử regex `matches` trong bộ đề xuất. Xem [giới hạn custom rules](https://developers.cloudflare.com/waf/custom-rules/).
+
+| Ưu tiên | Việc cần làm | Phạm vi và tiêu chí kiểm tra |
+| --- | --- | --- |
+| 1 | Đưa `db` qua Cloudflare Tunnel, sau đó đóng đường HTTP/HTTPS công khai tới origin | Chuẩn bị connector trước, kiểm tra hostname tạm và các API, chuyển hostname chính rồi mới đóng cổng. SSH giữ đường quản trị riêng. Xác nhận edge vẫn hoạt động và kết nối mới thẳng origin bị từ chối. |
+| 1 | TLS và HTTPS | Cloudflare chọn Full (strict), Always Use HTTPS, Minimum TLS 1.2 và TLS 1.3. Nginx chỉ dùng TLS 1.2/1.3; xác minh origin trước khi bật strict. HSTS bắt đầu 1 ngày; chưa dùng `includeSubDomains`/preload khi chưa kiểm tra toàn bộ subdomain. |
+| 1 | Bypass cache DB và trang riêng | Dùng Cache Rule cho toàn bộ hostname DB, các đường API/admin/tài khoản/ví/đơn/giỏ/hỗ trợ của web. Đặt rule này sau các rule cache rộng nếu có xung đột; xem kết quả cuối bằng Rules simulator và response header. |
+| 1 | TOTP/passkey cho tài khoản quản trị và Cloudflare | Bật ít nhất một phương thức MFA mạnh, cất mã phục hồi riêng và kiểm tra phiên đăng nhập dự phòng trước khi siết chính sách. OTP email hiện tại vẫn là lớp bổ sung. |
+| 2 | Hai WAF custom rule chặn phương thức không dùng và các đường probe phổ biến | Scope đúng ba hostname ứng dụng; giữ OPTIONS, GET, HEAD, POST, PUT, PATCH, DELETE và WebSocket. Không đặt rule chung cho subdomain tracking email. |
+| 2 | Rate limit ở edge cho đường đăng nhập/đăng ký/gửi mã | Đề xuất ban đầu 30 request/10 giây/IP, block 10 giây; cần theo dõi tác động của NAT/mạng dùng chung trước khi bật. Backend tiếp tục giới hạn theo IP, user và email. Không gom Studio check hay webhook vào bucket này. |
+| 2 | Cloudflare Access cho phần quản trị Studio | Thêm kiểm tra danh tính tại edge nếu cần. Hostname này đồng thời phục vụ Auth/REST/Storage/Realtime/Functions/GraphQL: phải tách hostname hoặc khai báo chính xác các đường service trước khi bảo vệ toàn host. Chưa cấu hình xong thì giữ gate KEYNEST hiện có. |
+| 2 | SSH dùng khóa, giảm quyền root và kiểm tra khôi phục backup | Thử phiên SSH thứ hai bằng khóa trước khi tắt password/root; giữ console cứu hộ. Thử phục hồi DB/Storage/config vào môi trường cô lập, kiểm tra định kỳ dependency, timer backup và cảnh báo. |
+
+Cloudflare Tunnel tạo kết nối đi ra; cần đóng đường public origin để hoàn tất lớp bảo vệ này, không chỉ đổi DNS. Khi Tunnel hoạt động, không cần tắt xác minh TLS của upstream KEYNEST. Xem [Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/) và [bảo vệ origin](https://developers.cloudflare.com/fundamentals/security/protect-your-origin-server/). Địa chỉ đã lộ trong lịch sử không tự biến mất; có thể đổi IP tại nhà cung cấp sau khi đã khóa origin và chuẩn bị lại đường SSH.
+
+Gói Free có [Cache Rules](https://developers.cloudflare.com/cache/how-to/cache-rules/) và hỗ trợ [Minimum TLS 1.2](https://developers.cloudflare.com/ssl/edge-certificates/additional-options/minimum-tls/). [Rate limiting Free](https://developers.cloudflare.com/waf/rate-limiting-rules/) dùng cửa sổ 10 giây. Challenge chỉ nên dùng cho điều hướng HTML được chọn; không đưa challenge tương tác vào API/webhook/OAuth callback. Bot Fight Mode Free không cho ngoại lệ bằng Skip, nên không bật toàn zone khi chưa kiểm tra các request máy chủ và cổng thanh toán; xem [tài liệu xử lý báo nhầm](https://developers.cloudflare.com/bots/troubleshooting/false-positives/). Không tạo Skip toàn bộ bảo mật cho IP DB hoặc mọi `/api/*` để chữa báo nhầm.

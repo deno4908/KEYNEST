@@ -1,0 +1,49 @@
+{
+  "status": "proposed_not_applied",
+  "plan": "Free",
+  "notes": [
+    "Append reviewed rules; do not replace the existing ruleset.",
+    "Block and challenge rules stop evaluation. Do not add a blanket IP or API Skip rule.",
+    "The optional admin challenge is browser friction, not authorization; keep KEYNEST admin checks.",
+    "Do not challenge API, webhook, OAuth callback, Studio exchange or Supabase service requests."
+  ],
+  "custom_rules": [
+    {
+      "description": "KEYNEST - block unused HTTP methods",
+      "expression": "(http.host in {\"keynest.store\" \"www.keynest.store\" \"db.keynest.store\"} and http.request.method in {\"TRACE\" \"TRACK\" \"CONNECT\"})",
+      "action": "block",
+      "enabled": true
+    },
+    {
+      "description": "KEYNEST - block known root-level probes",
+      "expression": "(http.host in {\"keynest.store\" \"www.keynest.store\" \"db.keynest.store\"} and (lower(http.request.uri.path) in {\"/.env\" \"/.git\" \"/wp-login.php\" \"/xmlrpc.php\" \"/phpmyadmin\" \"/phpmyadmin/\"} or starts_with(lower(http.request.uri.path), \"/.git/\") or starts_with(lower(http.request.uri.path), \"/.env.\") or starts_with(lower(http.request.uri.path), \"/wp-admin/\") or starts_with(lower(http.request.uri.path), \"/vendor/phpunit/\")))",
+      "action": "block",
+      "enabled": true
+    },
+    {
+      "description": "KEYNEST - optional challenge for admin HTML navigation",
+      "expression": "(http.host in {\"keynest.store\" \"www.keynest.store\"} and http.request.method eq \"GET\" and (http.request.uri.path eq \"/admin\" or starts_with(http.request.uri.path, \"/admin/\")) and any(http.request.headers[\"accept\"][*] contains \"text/html\"))",
+      "action": "managed_challenge",
+      "enabled": false
+    }
+  ],
+  "cache_rule": {
+    "description": "KEYNEST - bypass cache for DB and private application paths",
+    "expression": "(http.host eq \"db.keynest.store\" or (http.host in {\"keynest.store\" \"www.keynest.store\"} and (http.request.uri.path in {\"/api\" \"/admin\" \"/account\" \"/wallet\" \"/orders\" \"/cart\" \"/support\"} or starts_with(http.request.uri.path, \"/api/\") or starts_with(http.request.uri.path, \"/admin/\") or starts_with(http.request.uri.path, \"/account/\") or starts_with(http.request.uri.path, \"/orders/\"))))",
+    "action": "set_cache_settings",
+    "action_parameters": { "cache": false },
+    "enabled": true
+  },
+  "rate_limit_rule": {
+    "description": "KEYNEST - coarse auth abuse budget; review shared-network impact",
+    "expression": "(http.host in {\"keynest.store\" \"www.keynest.store\"} and http.request.method eq \"POST\" and http.request.uri.path in {\"/api/auth/login\" \"/api/auth/register\" \"/api/auth/forgot\" \"/api/auth/registration/resend\" \"/api/auth/registration/verify\"})",
+    "action": "block",
+    "ratelimit": {
+      "characteristics": ["cf.colo.id", "ip.src"],
+      "period": 10,
+      "requests_per_period": 30,
+      "mitigation_timeout": 10
+    },
+    "enabled": false
+  }
+}
