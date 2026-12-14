@@ -157,7 +157,8 @@ def main():
         'meta_query':{'status':meta.get('status'),'current_role':safe_role(actual.get('current_user'))},
         'nginx':nginx_summary(nginx),
         'firewall_active':bool(ufw and re.search(r'^Status: active\s*$',ufw,re.M)),
-        'tunnel_active':(run(['systemctl','is-active','cloudflared.service']) or '').strip()=='active',
+        'tunnel_active':any((run(['systemctl','is-active',name]) or '').strip()=='active'
+            for name in ['keynest-studio-tunnel.service','cloudflared.service']),
         'routes':{path:local_probe(path) for path in ['/','/project/default/sql','/api/platform/profile','/_keynest/check','/_keynest/access','/auth/v1/health']},
         'web_verification':public_probe('https://keynest.store/api/studio-gate/check')}
     print(json.dumps(report))
