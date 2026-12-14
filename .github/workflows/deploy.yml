@@ -62,6 +62,7 @@ jobs:
           python3 -m unittest discover -s tests -p test_auth_email_names.py
           python3 tests/test_studio_nginx.py
           python3 tests/test_studio_hardening.py
+          python3 tests/test_studio_tunnel.py
       - name: Validate database backup scripts
         run: |
           sudo apt-get update -qq
