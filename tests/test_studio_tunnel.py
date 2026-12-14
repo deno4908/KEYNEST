@@ -24,6 +24,7 @@ class TunnelSetupTests(unittest.TestCase):
         self.assertIn('DynamicUser=yes',tunnel.UNIT_TEXT)
         self.assertNotIn(value,tunnel.UNIT_TEXT)
         self.assertIn('--metrics 127.0.0.1:',tunnel.UNIT_TEXT)
+        self.assertIn('run --protocol http2 --token-file',tunnel.UNIT_TEXT)
 
     def test_only_expected_official_release_and_exact_digest_are_accepted(self):
         asset={'name':'cloudflared-linux-amd64','browser_download_url':'https://github.com/cloudflare/cloudflared/releases/download/2026.12.0/cloudflared-linux-amd64',

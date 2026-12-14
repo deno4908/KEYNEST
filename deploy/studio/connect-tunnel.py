@@ -38,7 +38,7 @@ Wants=network-online.target
 Type=simple
 DynamicUser=yes
 LoadCredential=tunnel-token:/etc/keynest-studio-tunnel/token
-ExecStart=/usr/local/lib/keynest-studio/cloudflared tunnel --no-autoupdate --loglevel warn --metrics 127.0.0.1:20242 run --token-file ${CREDENTIALS_DIRECTORY}/tunnel-token
+ExecStart=/usr/local/lib/keynest-studio/cloudflared tunnel --no-autoupdate --loglevel warn --metrics 127.0.0.1:20242 run --protocol http2 --token-file ${CREDENTIALS_DIRECTORY}/tunnel-token
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=20
@@ -176,7 +176,7 @@ def main():
         command(['systemctl','daemon-reload'],False)
         print('KEYNEST_STUDIO_TUNNEL_SETUP_ROLLED_BACK',flush=True);raise
     print('KEYNEST_STUDIO_TUNNEL_CONNECTED')
-    print('Connector uses a dynamic user and private systemd credentials. DNS and public ports are unchanged.')
+    print('Connector uses HTTP/2 over TLS, a dynamic user and private systemd credentials. DNS and public ports are unchanged.')
     print('Next: publish a temporary hostname to HTTP 127.0.0.1:9080; set HTTP Host Header to db.keynest.store.')
     print('Do not close public origin ports until the main hostname is verified through this Tunnel.')
 

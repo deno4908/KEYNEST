@@ -63,6 +63,7 @@ jobs:
           python3 tests/test_studio_nginx.py
           python3 tests/test_studio_hardening.py
           python3 tests/test_studio_tunnel.py
+          python3 tests/test_studio_tunnel_diagnostic.py
       - name: Validate database backup scripts
         run: |
           sudo apt-get update -qq
