@@ -1393,9 +1393,9 @@ function CartPage() {
                 aria-label="Mã giảm giá"
               />
             </div>
-            <small className="muted">Mỗi mã dùng tối đa 1 lần/IP. Các tài khoản chung mạng có thể chung lượt.</small>
+            <small className="muted checkout-coupon-hint">Mỗi mã dùng tối đa 1 lần/IP. Các tài khoản chung mạng có thể chung lượt.</small>
             {coupon && (
-              <p className={couponError ? "form-error" : "muted"} role="status">
+              <p className={`checkout-coupon-status ${couponError ? "form-error" : "muted"}`} role="status">
                 {!user
                   ? "Đăng nhập để kiểm tra điều kiện mã giảm giá."
                   : couponChecking

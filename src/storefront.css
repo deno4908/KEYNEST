@@ -1697,8 +1697,13 @@
 .checkout-coupon-field {
   transition: border-color 160ms ease, box-shadow 160ms ease;
 }
-.checkout-coupon-field + p[role="status"] {
-  margin-top: 10px;
+.order-summary > .checkout-coupon-hint {
+  display: block;
+  margin: 10px 0 0;
+  line-height: 1.7;
+}
+.order-summary > .checkout-coupon-status {
+  margin: 12px 0 0;
   line-height: 1.6;
 }
 .checkout-coupon-field:focus-within {

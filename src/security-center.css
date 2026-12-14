@@ -1056,11 +1056,20 @@
   overflow-wrap: anywhere;
 }
 .security-activity-list time {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
   font-size: 10px;
   color: #77859b;
   line-height: 1.8;
   white-space: nowrap;
   padding-top: 2px;
+}
+.security-activity-list time > small {
+  font-size: inherit;
+  color: #9aa8be;
 }
 .security-monitor-footer {
   display: flex;
@@ -1576,6 +1585,7 @@
     flex-basis: calc(100% - 44px);
   }
   .security-activity-list time {
+    align-items: flex-start;
     padding: 0 0 0 44px;
     font-size: 9px;
   }
