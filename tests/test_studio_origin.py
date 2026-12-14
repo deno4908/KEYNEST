@@ -48,6 +48,10 @@ LISTEN 0 511 *:22 *:*
         self.assertEqual(seal.public_container_web_ports([{'8000/tcp':[
             {'HostPort':'443','HostIp':'::'},{'HostPort':'80','HostIp':'0.0.0.0'},
             {'HostPort':'443','HostIp':'127.0.0.1'},{'HostPort':'80','HostIp':'::1'}]}]),[80,443])
+        seal.require_nginx_web_port_owners('LISTEN 0 511 0.0.0.0:443 0.0.0.0:* users:(("nginx",pid=2,fd=8),("nginx",pid=1,fd=8))')
+        for owner in ['caddy','docker-proxy','']:
+            with self.assertRaisesRegex(ValueError,'PUBLIC_WEB_PORT_OWNERS_REQUIRE_REVIEW'):
+                seal.require_nginx_web_port_owners('LISTEN 0 511 0.0.0.0:443 0.0.0.0:* '+('users:(("'+owner+'",pid=1,fd=8))' if owner else ''))
 
     def test_gate_still_working_is_insufficient_to_seal_without_main_hostname_tunnel_evidence(self):
         response=MagicMock();response.status=200
@@ -70,7 +74,7 @@ LISTEN 0 511 *:22 *:*
             reserved.bind(('0.0.0.0',0));port=reserved.getsockname()[1]
         with tempfile.TemporaryDirectory(prefix='keynest-origin-listener-test.') as folder:
             root=Path(folder);config=root/'nginx.conf'
-            source=f'''daemon off;master_process off;pid {root}/pid;error_log {root}/error.log;
+            source=f'''daemon off;master_process on;worker_processes 1;pid {root}/pid;error_log {root}/error.log;
 events {{worker_connections 32;}}http {{access_log off;server {{listen 0.0.0.0:{port};server_name db.keynest.store;return 200 "FIXTURE";}}}}'''
             def get(address):
                 connection=http.client.HTTPConnection(address,port,timeout=2)
@@ -90,7 +94,21 @@ events {{worker_connections 32;}}http {{access_log off;server {{listen 0.0.0.0:{
                     else:self.fail('Local fixture did not become ready')
                     if sealed:
                         with self.assertRaises(OSError):get(interface)
-                    else:self.assertEqual(get(interface),(200,b'FIXTURE'))
+                    else:
+                        self.assertEqual(get(interface),(200,b'FIXTURE'))
+                        # Reproduce the real transition: syntax validation
+                        # and a successful reload command do not replace a
+                        # wildcard socket with a conflicting loopback bind.
+                        config.write_text(seal.loopback_listeners(source,ports=(port,)))
+                        for action in ['-t','-s']:
+                            command=['nginx','-p',str(root)+'/', '-c',str(config),action]
+                            if action=='-s':command.append('reload')
+                            subprocess.run(command,check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                        for _ in range(60):
+                            if 'Address already in use' in (root/'error.log').read_text():break
+                            time.sleep(.1)
+                        else:self.fail('Fixture did not reproduce the reload socket conflict')
+                        self.assertEqual(get(interface),(200,b'FIXTURE'))
                 finally:
                     process.terminate()
                     try:process.wait(timeout=5)

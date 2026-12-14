@@ -2,7 +2,7 @@
 """Remove public Nginx listeners only after the production Tunnel is verified.
 
 SSH, firewall rules, DNS, SQL and container settings are unchanged. Config files
-are backed up; a failed reload, listener check or public probe restores them.
+are backed up; a failed restart, listener check or public probe restores them.
 """
 import importlib.util
 import http.client
@@ -119,6 +119,13 @@ def public_container_web_ports(bindings):
     return sorted(set(found))
 
 
+def require_nginx_web_port_owners(output):
+    for line in output.splitlines():
+        if not public_web_listeners(line):continue
+        owners=re.findall(r'\("([^"\n]+)"',line)
+        if not owners or set(owners)!={'nginx'}:raise ValueError('PUBLIC_WEB_PORT_OWNERS_REQUIRE_REVIEW')
+
+
 def main():
     if os.name!='posix' or os.geteuid()!=0 or not Path('/opt/supabase/docker-compose.yml').is_file():
         raise ValueError('ROOT_ON_SELFHOST_REQUIRED')
@@ -150,19 +157,27 @@ def main():
     if not changes:
         if public_web_listeners(gate.command(['ss','-H','-lnt']).decode()):raise ValueError('OTHER_PROCESS_EXPOSES_WEB_PORT')
         print('KEYNEST_STUDIO_ORIGIN_LISTENERS_SEALED');return
+    require_nginx_web_port_owners(gate.command(['ss','-H','-lntp']).decode())
+    processes=gate.command(['ps','-C','nginx','-o','args=']).decode()
+    if processes.count('nginx: master process')!=1:raise ValueError('ONE_NGINX_MASTER_REQUIRED')
     backup=Path(tempfile.mkdtemp(prefix='keynest-studio-origin-before.',dir='/root'))
     manifest={}
     for index,path in enumerate(changes):
         item=backup/(str(index)+'.conf');item.write_bytes(before[path]);manifest[str(path)]=str(item)
     (backup/'files.json').write_text(json.dumps(manifest))
     rollback='#!/bin/sh\nset -eu\n'+''.join('cp -- '+shlex.quote(item)+' '+shlex.quote(path)+'\n' for path,item in manifest.items())
-    rollback+='nginx -t\nsystemctl reload nginx\n'
+    rollback+='nginx -t\nsystemctl restart nginx\n'
     (backup/'rollback.sh').write_text(rollback);(backup/'rollback.sh').chmod(0o700)
+    print('Private previous Nginx files: '+str(backup),flush=True)
+    print('Rollback: bash '+str(backup/'rollback.sh'),flush=True)
     try:
         for path,data in changes.items():
             if path.read_bytes()!=before[path]:raise ValueError('NGINX_CONFIG_CHANGED_DURING_PREFLIGHT')
             gate.atomic(path,data)
-        gate.command(['nginx','-t']);gate.command(['systemctl','reload','nginx'])
+        # Reload opens replacement sockets before closing the old sockets.
+        # An existing wildcard listener conflicts with the new loopback bind
+        # on the same port, even when nginx -t succeeds. Restart is deliberate.
+        gate.command(['nginx','-t']);gate.command(['systemctl','restart','nginx'])
         for _ in range(20):
             if not public_web_listeners(gate.command(['ss','-H','-lnt']).decode()):break
             time.sleep(.5)
@@ -170,7 +185,7 @@ def main():
         tunnel_ready()
     except Exception:
         for path in changes:gate.atomic(path,before[path])
-        gate.command(['nginx','-t']);gate.command(['systemctl','reload','nginx'])
+        gate.command(['nginx','-t']);gate.command(['systemctl','restart','nginx'])
         print('KEYNEST_STUDIO_ORIGIN_SEAL_ROLLED_BACK',flush=True);raise
     print('KEYNEST_STUDIO_ORIGIN_LISTENERS_SEALED')
     print('Production Tunnel, Studio gate, Auth denial and web health verified. SSH and firewall rules unchanged.')

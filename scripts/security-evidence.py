@@ -29,7 +29,7 @@ def file_mode(path):
 
 
 def unit(name):
-    fields = 'Id,LoadState,ActiveState,User,Group,NoNewPrivileges,PrivateTmp,ProtectSystem,ProtectHome,UMask'
+    fields = 'Id,LoadState,ActiveState,User,Group,DynamicUser,NoNewPrivileges,PrivateTmp,ProtectSystem,ProtectHome,UMask'
     text = run(['systemctl', 'show', name, '-p', fields])
     return dict(line.split('=', 1) for line in (text or '').splitlines() if '=' in line)
 
@@ -155,11 +155,12 @@ def collect(source):
               "tcp_listeners": listeners(run(['ss', '-H', '-lnt'])),
               "services": {name: unit(name) for name in
                 (('keynest.service', 'keynest-redis.service', 'keynest-ids.timer', 'keynest-backup.timer') if source == 'web'
-                 else ('nginx.service', 'keynest-selfhost-backup.timer', 'keynest-selfhost-backup.service'))},
+                 else ('nginx.service', 'keynest-studio-tunnel.service', 'keynest-selfhost-backup.timer', 'keynest-selfhost-backup.service'))},
               "private_files": {p: file_mode(p) for p in
                 (('/opt/keynest/.env', '/var/lib/keynest-backup/rclone.conf') if source == 'web' else
                  ('/opt/supabase/.env', '/opt/supabase/docker-compose.keynest-auth.yml',
-                  '/etc/keynest-selfhost-backup/config.json', '/var/lib/keynest-selfhost-backup/rclone.conf'))}}
+                  '/etc/keynest-selfhost-backup/config.json', '/var/lib/keynest-selfhost-backup/rclone.conf',
+                  '/etc/keynest-studio-tunnel/token'))}}
     ssh = run(['sshd', '-T'])
     allowed = {'permitrootlogin', 'passwordauthentication', 'pubkeyauthentication',
                'maxauthtries', 'permitemptypasswords', 'allowtcpforwarding', 'x11forwarding'}
