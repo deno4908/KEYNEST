@@ -66,6 +66,21 @@ class HardeningTests(unittest.TestCase):
                      BASE.replace('location / {','location / {proxy_cache existing;'),BASE.replace('listen 443 ssl;','listen 443 ssl;listen 127.0.0.1:9080;')]:
             with self.assertRaises(ValueError): harden.harden_site(text)
 
+    def test_loaded_external_modules_are_read_only_and_only_known_certbot_tls_include_can_change(self):
+        with tempfile.TemporaryDirectory() as folder:
+            parent=Path(folder).resolve();root=parent/'nginx';(root/'snippets').mkdir(parents=True)
+            site=root/'site.conf';site.write_text(BASE)
+            snippet=root/'snippets/keynest-studio-gate-locations.conf';snippet.write_text(harden.gate.snippet())
+            external=parent/'module.conf';external.write_text('load_module /usr/lib/nginx/modules/fixture.so;')
+            certbot=parent/'options-ssl-nginx.conf';certbot.write_text('ssl_protocols TLSv1 TLSv1.1 TLSv1.2;')
+            dump=''.join('# configuration file '+str(p)+':\n' for p in [site,snippet,external,certbot])
+            before,changes=harden.discover(dump,root,certbot)
+            self.assertNotIn(external,changes)
+            self.assertEqual(changes[certbot],b'ssl_protocols TLSv1.2 TLSv1.3;')
+            self.assertEqual(external.read_bytes(),before[external])
+            external.write_text('ssl_protocols TLSv1;')
+            with self.assertRaisesRegex(ValueError,'EXTERNAL_TLS_INCLUDE_REQUIRES_REVIEW'):harden.discover(dump,root,certbot)
+
     @unittest.skipUnless(shutil.which('nginx') and shutil.which('openssl'),'Nginx/OpenSSL required for actual isolated transport checks')
     def test_real_nginx_preserves_both_gates_and_public_api_errors_with_private_cache_and_tls(self):
         class Gateway(fixture.Gateway):

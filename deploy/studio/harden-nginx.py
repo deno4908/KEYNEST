@@ -117,14 +117,20 @@ def harden_locations(text):
     return harden_headers(edit(text,changes))
 
 
-def discover(dump,config_root=Path('/etc/nginx')):
-    root=config_root.resolve();files={}
+def discover(dump,config_root=Path('/etc/nginx'),ssl_include=Path('/etc/letsencrypt/options-ssl-nginx.conf')):
+    root=config_root.resolve();ssl_include=ssl_include.resolve();files={}
     for name in re.findall(r'^# configuration file (.+):\s*$',dump,re.M):
         path=Path(name).resolve(strict=True)
-        if not path.is_relative_to(root): raise ValueError('CONFIG_OUTSIDE_NGINX')
+        # nginx -T can legitimately load distro modules and Certbot includes
+        # outside /etc/nginx. Inspect loaded regular files; editing is narrower.
+        metadata=path.stat()
+        if not path.is_file() or metadata.st_size>2000000: raise ValueError('UNEXPECTED_NGINX_INCLUDE_FILE')
+        # main() requires root, so production includes must be root-owned.
+        if os.name=='posix' and (metadata.st_uid!=os.geteuid() or metadata.st_mode&0o022): raise ValueError('NGINX_INCLUDE_PERMISSIONS_REQUIRE_REVIEW')
         files[path]=path.read_bytes()
     sites=[p for p,data in files.items() if gate.target_servers(data.decode('utf-8'))]
     if len(sites)!=1: raise ValueError('ONE_LOADED_STUDIO_SITE_REQUIRED')
+    if not sites[0].is_relative_to(root): raise ValueError('STUDIO_SITE_OUTSIDE_NGINX')
     # Updating the default TLS context is safe only on this dedicated DB host.
     for data in files.values():
         for node in gate.walk(gate.nodes(data.decode('utf-8'))):
@@ -134,9 +140,17 @@ def discover(dump,config_root=Path('/etc/nginx')):
             if tls and names!={DOMAIN}: raise ValueError('OTHER_TLS_SITE_REQUIRES_REVIEW')
     snippet=root/'snippets/keynest-studio-gate-locations.conf'
     if snippet not in files: raise ValueError('LOADED_GATE_SNIPPET_REQUIRED')
-    updated={p:modern_tls(data.decode('utf-8')).encode('utf-8') for p,data in files.items()}
+    updated={}
+    for path,data in files.items():
+        candidate=modern_tls(data.decode('utf-8')).encode('utf-8')
+        if candidate!=data and not path.is_relative_to(root) and path!=ssl_include:
+            raise ValueError('EXTERNAL_TLS_INCLUDE_REQUIRES_REVIEW')
+        if path.is_relative_to(root) or path==ssl_include: updated[path]=candidate
     updated[sites[0]]=harden_site(files[sites[0]].decode('utf-8')).encode('utf-8')
     updated[snippet]=harden_locations(files[snippet].decode('utf-8')).encode('utf-8')
+    print('KEYNEST_STUDIO_HARDENING_DISCOVERY='+json.dumps({'loaded_files':len(files),
+        'external_readonly_files':sum(not p.is_relative_to(root) and p!=ssl_include for p in files),
+        'certbot_tls_include_loaded':ssl_include in files}),flush=True)
     return files,{p:data for p,data in updated.items() if data!=files[p]}
 
 
