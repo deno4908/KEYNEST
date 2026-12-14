@@ -489,7 +489,7 @@ function Warranty({
           giao. Mỗi gói trong cùng đơn có thể có thời hạn khác nhau. Đơn đã hoàn
           tiền không nhận yêu cầu bảo hành mới. Với vấn đề khác hoặc gói không
           áp dụng bảo hành theo ngày, vui lòng{" "}
-          <Link to="/support">liên hệ hỗ trợ</Link>.
+          <Link to={`/support?order=${encodeURIComponent(order.number)}`}>liên hệ hỗ trợ</Link>.
         </p>
       </details>
     </section>
@@ -672,7 +672,7 @@ function OrderDetails({ id }: { id: string }) {
             <div>
               <h3>Cần hỗ trợ thêm?</h3>
               <p>Trao đổi với cửa hàng về đơn {order.number}.</p>
-              <Link to="/support">
+              <Link to={`/support?order=${encodeURIComponent(order.number)}`}>
                 Liên hệ hỗ trợ <ArrowRight size={14} />
               </Link>
             </div>

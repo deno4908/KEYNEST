@@ -1980,6 +1980,11 @@ function WalletPage() {
 }
 function SupportPage() {
   const { user, login, notify } = useStore();
+  const { search } = useLocation();
+  const orderNumber = new URLSearchParams(search).get("order")?.trim() || "";
+  const orderSubject = /^KN-[A-Z0-9-]{1,60}$/i.test(orderNumber) ? `Hỗ trợ đơn ${orderNumber}` : "";
+  const [subject, setSubject] = useState(orderSubject);
+  useEffect(() => { setSubject(orderSubject); }, [orderSubject]);
   const verification = useFormCaptcha(!!user);
   const [tickets, setTickets] = useState<Ticket[]>([]),
     [busy, setBusy] = useState(false);
@@ -2007,6 +2012,7 @@ function SupportPage() {
         message: f.get("message"),
       }, verification.headers);
       form.reset();
+      setSubject(orderSubject);
       await load();
       notify("Yêu cầu đã được gửi.");
     } catch (e) {
@@ -2084,6 +2090,8 @@ function SupportPage() {
             Tiêu đề
             <input
               name="subject"
+              value={subject}
+              onChange={(e) => setSubject(e.target.value)}
               required
               minLength={3}
               maxLength={120}
