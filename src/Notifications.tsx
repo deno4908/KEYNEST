@@ -43,6 +43,7 @@ type Inbox = {
   total: number;
   unread_count: number;
   snapshot_at?: string;
+  order_chat_unread?: Record<string, number> | null;
 };
 const categories = [
   ["all", "Tất cả loại"],
@@ -73,6 +74,12 @@ function useNotifications() {
   const state = useContext(NotificationContext);
   if (!state) throw new Error("NotificationProvider missing");
   return state;
+}
+
+export function useOrderChatUnread(itemId: string) {
+  const state = useNotifications();
+  const count = state.data?.order_chat_unread?.[itemId];
+  return typeof count === 'number' && Number.isSafeInteger(count) && count > 0 ? count : 0;
 }
 
 // Keep the route tree mounted across login/logout. Reset the inbox before paint
@@ -111,7 +118,7 @@ export function NotificationProvider({
         run.again = false;
         try {
           const result = await api<Inbox>(
-            "/notifications?unread=1&page_size=8",
+            "/notifications?unread=1&page_size=8&chat_counts=1",
             { signal: controller.signal },
           );
           if (epoch !== generation.current || controller.signal.aborted) return;

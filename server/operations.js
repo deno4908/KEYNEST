@@ -4,6 +4,7 @@ import { z } from "zod";
 import { AppError, digest } from "./security.js";
 import { demoPasswordPolicy } from './password-expiry.js';
 import { enrichNotice, filterNoticeQuery, noticeCategory, notificationGroups } from './notification-feed.js';
+import { orderChatUnreadCounts } from './order-chat-receipts.js';
 
 const paging = z.object({
   page: z.coerce.number().int().min(1).max(10000).default(1),
@@ -511,6 +512,7 @@ export function createOperations(store) {
     async notifications(uid, f) {
       this.syncDemoNotifications(uid);
       const snapshot_at = now();
+      const chatCounts = f.chat_counts ? { order_chat_unread: await orderChatUnreadCounts(store, uid) } : {};
       if (demo) {
         const all = rows("notifications").filter((n) => n.user_id === uid);
         return {
@@ -528,6 +530,7 @@ export function createOperations(store) {
           ),
           unread_count: all.filter((n) => !n.read_at).length,
           snapshot_at,
+          ...chatCounts,
           unread_chat_count: all.filter((n) => !n.read_at && n.id.startsWith('seller-chat:')).length,
           unread_order_count: all.filter((n) => !n.read_at && (n.id.startsWith('seller-chat:') || n.id.startsWith('seller-refund:'))).length,
         };
@@ -570,6 +573,7 @@ export function createOperations(store) {
         snapshot_at: newest.data[0]?.created_at || snapshot_at,
         unread_chat_count: unreadChat.count,
         unread_order_count: unreadOrder.count,
+        ...chatCounts,
       };
     },
     async readNotification(uid, id, before) {
@@ -638,6 +642,7 @@ export function operationsRouter({ operations: ops, auth, admin, limiter, public
           .extend({
             category: z.enum(['all', ...Object.keys(notificationGroups), 'system']).default('all'),
             q: z.string().trim().max(120).default(''),
+            chat_counts: z.enum(['0','1']).default('0').transform(value => value === '1'),
             read: z.enum(["0", "1"]).default("0").transform(v => v === "1"),
             unread: z
               .enum(["0", "1"])

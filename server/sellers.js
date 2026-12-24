@@ -4,6 +4,7 @@ import { z } from "zod";
 import { AppError, encrypt } from "./security.js";
 import { requireSeller, releaseSellerFunds } from "./seller-accounting.js";
 import { orderChatConversation, conversationInput } from "./seller-conversations.js";
+import { readOrderChatMessages } from './order-chat-receipts.js';
 import { SELLER_TERMS_VERSION, sellerTerms } from "../shared/seller-terms.js";
 import { createSellerNameRequests } from './seller-name-requests.js';
 
@@ -466,6 +467,8 @@ export function sellersRouter({
     sellers = createSellers(store),
     names = createSellerNameRequests(store),
     uuid = z.string().uuid();
+  router.post('/order-chat/:id/read', auth, limiter(60, 60000, 'order-chat-receipts'), async (req, res) =>
+    res.set('Cache-Control', 'private, no-store').json(await readOrderChatMessages(store, req.user.id, uuid.parse(req.params.id), req.body)));
   router.get(
     "/order-chat/:id",
     auth,

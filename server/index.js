@@ -365,6 +365,7 @@ app.use('/api', (req, res, next) => {
     // Uploads are private drafts, not conversation changes. Publish only when
     // a message atomically claims its files, rather than refresh every chat.
     if (/^\/order-chat\/[0-9a-f-]{36}\/attachments\/[0-9a-f-]{36}\/?$/i.test(req.path)) return next();
+    if (/^\/order-chat\/[0-9a-f-]{36}\/read\/?$/i.test(req.path)) return next();
     // An audited inventory read does not change any conversation.
     if (/^\/(admin|seller)\/variants\/[0-9a-f-]{36}\/inventory\/(shared|[0-9a-f-]{36})\/reveal\/?$/i.test(req.path)) return next();
     const item = /^\/order-chat\/([0-9a-f-]{36})\/?$/i.exec(req.path)?.[1];

@@ -8,6 +8,8 @@ import './order-chat.css';
 import { useChatLive } from "./useChatLive";
 import { ChatAttachment } from './ChatAttachment';
 import { Avatar } from './Avatar';
+import { useOrderChatUnread } from './Notifications';
+import { useOrderChatRead } from './useOrderChatRead';
 import { CHAT_FILE_ACCEPT, CHAT_FILE_COUNT, CHAT_FILE_LIMIT, CHAT_FILE_TYPES, chatFileExtension, chatFileSize } from '../shared/chat-attachments.js';
 import type { ChatAttachment as Attachment } from '../shared/chat-attachments.js';
 
@@ -68,18 +70,21 @@ export function OrderChatButton({
   label?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const unread = useOrderChatUnread(itemId), unreadId = useId();
   return (
     <>
       <button
         type="button"
-        className="button order-chat-trigger"
+        className={`button order-chat-trigger${unread ? ' is-unread' : ''}`}
         aria-label={label}
+        aria-describedby={unread ? unreadId : undefined}
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen(true)}
       >
         <MessageCircle size={17} strokeWidth={1.7} aria-hidden="true" />
         <span>{label}</span>
+        {unread > 0 && <><span className="order-chat-trigger-badge" aria-hidden="true">{unread > 99 ? '99+' : unread}</span><span id={unreadId} className="order-chat-unread-description">{unread} tin nhắn chưa đọc</span></>}
       </button>
       {open &&
         createPortal(
@@ -146,6 +151,7 @@ export function OrderChat({
   const buyerPerson: ChatPerson = data?.participants?.customer || { name: viewerRole === 'customer' ? user?.name || 'Người mua' : 'Người mua', avatar_url: viewerRole === 'customer' ? user?.avatar_url : null };
   const peer = viewerRole === 'seller' ? buyerPerson : sellerPerson;
   const logRef = useRef<HTMLDivElement>(null);
+  useOrderChatRead(logRef, itemId, user?.id, !!data && !readOnly && !requesting && !query.trim(), data?.messages.map(message => message.id).join(',') || '');
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const followLatest = useRef(true);
   const previousMessage = useRef<string | undefined>(undefined);
@@ -353,7 +359,8 @@ export function OrderChat({
               const author: ChatPerson = m.role === 'seller' ? sellerPerson : m.role === 'customer' ? buyerPerson : { name: 'KEYNEST' };
               return <Fragment key={m.id}>
                 {newDay && <div className="order-chat-day"><span>{dayLabel(m.created_at)}</span></div>}
-                <article className={`chat-message${own ? ' chat-message-own' : ''}${grouped ? ' chat-message-grouped' : ''}`}>
+                <article className={`chat-message${own ? ' chat-message-own' : ''}${grouped ? ' chat-message-grouped' : ''}`}
+                  data-message-id={m.id} data-chat-incoming={!readOnly && m.role !== viewerRole}>
                   <Avatar name={author.name} url={author.avatar_url} className="chat-message-avatar" />
                   <div className="chat-message-content">
                     {!grouped && <strong>{author.name}<span>{own ? 'Bạn' : m.role === 'seller' ? 'Người bán' : m.role === 'customer' ? 'Người mua' : 'Quản trị viên'}</span></strong>}

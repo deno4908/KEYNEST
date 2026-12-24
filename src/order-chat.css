@@ -182,6 +182,11 @@
 .button.order-chat-trigger > svg { flex-shrink:0; color:#caa68e; }
 .button.order-chat-trigger:hover:not(:disabled) { background:#2c2827; border-color:#8e6f58; color:#efc8ad; transform:none; }
 .button.order-chat-trigger:focus-visible { outline:2px solid #d7ad8e; outline-offset:3px; }
+.button.order-chat-trigger.is-unread { border-color:#9d454d; background:#492329; color:#ffb9bf; }
+.button.order-chat-trigger.is-unread > svg { color:#ff939f; }
+.button.order-chat-trigger.is-unread:hover:not(:disabled) { border-color:#da6976; background:#5c2931; color:#ffe1e5; }
+.order-chat-trigger-badge { display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; min-width:21px; height:21px; padding:0 5px; border-radius:6px; background:#db4e60; color:#fff; font-size:10px; font-weight:600; line-height:1; font-variant-numeric:tabular-nums; }
+.order-chat-unread-description { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap; border:0; }
 .order-detail-page .order-chat-trigger { padding-inline:15px; font-size:12px; }
 @media(prefers-reduced-motion:reduce) { .button.order-chat-trigger { transition:none; } }
 .order-chat-draft-files { display:flex; gap:12px; overflow-x:auto; padding:2px; scrollbar-width:thin; }

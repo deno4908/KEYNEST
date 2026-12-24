@@ -135,6 +135,24 @@ test('real HTTP authentication and bidirectional order/support WebSocket deliver
     await buyerStream.wait(message => message.type === 'snapshot' && message.data.messages.some(row => row.body === 'Seller replies immediately'));
     assert.ok(otherStream.messages.every(message => message.type !== 'snapshot' || message.data.messages.length === 0));
   });
+  await t.test('HTTP read receipts and shared inbox counters isolate participants and new messages', async () => {
+    const messages = store.db.seller_chat_messages.filter(row => row.item_id === itemId && row.author_id === seller.id).map(row => row.id);
+    const feed = () => request('/notifications?unread=1&page_size=8&chat_counts=1', undefined, buyerSession.cookie);
+    const unrelated = { id: `order:receipt-${randomUUID()}`, user_id: buyer.id, title: 'Order status', href: `/orders/${orderId}`, created_at: new Date().toISOString(), read_at: null };
+    store.db.notifications.push(unrelated);
+    const before = (await feed()).data.unread_count;
+    assert.equal((await feed()).data.order_chat_unread[itemId], messages.length);
+    for (const cookie of [outsiderSession.cookie, adminSession.cookie])
+      assert.equal((await request(`/order-chat/${itemId}/read`, { message_ids: messages }, cookie)).status, 403);
+    assert.equal((await request(`/order-chat/${itemId}/read`, { message_ids: messages }, buyerSession.cookie, 'https://foreign.invalid')).status, 403);
+    assert.equal((await request(`/order-chat/${itemId}/read`, { message_ids: messages, user_id: outsider.id }, buyerSession.cookie)).status, 400);
+    assert.equal((await request(`/order-chat/${otherItem}/read`, { message_ids: messages }, buyerSession.cookie)).status, 403);
+    const read = await request(`/order-chat/${itemId}/read`, { message_ids: messages }, buyerSession.cookie);
+    assert.equal(read.status, 200); assert.equal(read.data.ok, true);
+    assert.equal((await feed()).data.order_chat_unread[itemId], undefined);
+    assert.equal((await feed()).data.unread_count, before - messages.length, 'header count drops by exactly the acknowledged message notifications');
+    assert.equal(unrelated.read_at, null, 'an order update for the same order remains unread');
+  });
   await t.test('admin observers stay read-only and malformed commands do not write', async () => {
     const balances = JSON.stringify(store.db.users.map(user => [user.id, user.balance]));
     for (const action of ['agree', 'refund', 'seller_refund']) {
