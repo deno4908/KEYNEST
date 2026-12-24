@@ -13,6 +13,7 @@ import { testIdsAccuracyDb } from './test-ids-accuracy-db.js';
 import { testIpAccessDb } from './test-ip-access-db.js';
 import { testLogoutDb } from './test-logout-db.js';
 import { testCouponIpDb } from './test-coupon-ip-db.js';
+import { testChatAttachmentsDb } from './test-chat-attachments-db.js';
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 const db = new PGlite({ extensions: { pgcrypto } });
@@ -1700,6 +1701,8 @@ try {
     await db.exec('reset role');
   }
   pass('seller chat ownership/idempotency and 48h escrow: no early withdrawal, disputes freeze, bilateral consent, admin-only refund/rejection, exactly-once release and browser denial');
+  await testChatAttachmentsDb(db, { buyer: user, seller: sid, admin: other, item: siblingItem, otherItem: privateItem });
+  pass('chat attachments reserve quota atomically, require ownership and readiness, link once with message retries, reject expired/cross-user files and block direct browser table/RPC/Storage access');
   }
   // Browser credentials cannot bypass Node MFA/suspension via PostgREST.
   await db.query("select set_config('request.jwt.claim.sub',$1,false)", [user]);

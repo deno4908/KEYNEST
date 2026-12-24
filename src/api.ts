@@ -59,6 +59,7 @@ export async function api<T>(
   path: string,
   options: RequestInit = {},
   prepareBody?: () => Promise<string>,
+  readSuccess?: (response: Response) => Promise<T>,
 ): Promise<T> {
   // Public storefront requests can start while the session is being restored.
   // Private routes and every mutation still wait for authentication as before.
@@ -82,11 +83,12 @@ export async function api<T>(
     });
   };
   let res = await send();
-  let body = await readBody(res, path);
+  const read = (response: Response) => response.ok && readSuccess ? readSuccess(response) : readBody(response, path);
+  let body = await read(res);
   if (body?.code === 'REGION_RESTRICTED') { accessToken = null; throw rejectRegion(); }
   if (!recovery && res.status === 401 && body?.code === 'AUTH_REQUIRED' && await refreshAccess()) {
     res = await send();
-    body = await readBody(res, path);
+    body = await read(res);
     if (body?.code === 'REGION_RESTRICTED') { accessToken = null; throw rejectRegion(); }
   }
   receiveToken(res);
@@ -94,7 +96,7 @@ export async function api<T>(
     window.dispatchEvent(new Event('keynest:password-expired'));
   if (res.status === 403 && body?.code === 'ACTION_VERIFICATION_REQUIRED' && typeof options.body === 'string') {
     actionProof = await requestActionProof(path, JSON.parse(options.body));
-    res = await send(); body = await readBody(res, path); receiveToken(res);
+    res = await send(); body = await read(res); receiveToken(res);
   }
   if (path === '/auth/logout' && res.ok) accessToken = null;
   if (path === '/auth/login' && (body?.code === 'ADMIN_OTP_REQUIRED' || body?.admin_otp_required || body?.code === 'MFA_REQUIRED' || body?.mfa_required)) {
@@ -116,6 +118,7 @@ export async function api<T>(
   if (!res.ok) throw new ApiError(body?.error || "Không thể kết nối.", res.status, body?.code, body?.retry_after);
   if (
     !['GET', 'HEAD', 'OPTIONS'].includes((options.method || 'GET').toUpperCase()) &&
+    !/^\/order-chat\/[0-9a-f-]{36}\/attachments\//i.test(path) &&
     typeof window !== 'undefined' &&
     typeof CustomEvent !== 'undefined'
   ) {
@@ -123,6 +126,7 @@ export async function api<T>(
   }
   return body;
 }
+export const apiBlob = (path: string, signal?: AbortSignal) => api<Blob>(path, { signal }, undefined, response => response.blob());
 export const post = async <T>(
   path: string,
   body: unknown = {},

@@ -489,6 +489,7 @@ export function sellersRouter({
           input.action,
           input.body,
           input.request_id,
+          input.attachment_ids,
         ),
       );
     },

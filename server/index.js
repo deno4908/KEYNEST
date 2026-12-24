@@ -5,6 +5,7 @@ import { createStudioGate } from './studio-gate.js';
 import express from "express";
 import { createServer as createHttpServer } from 'node:http';
 import { createChatLive } from './chat-live.js';
+import { chatAttachmentsRouter } from './chat-attachments.js';
 import { sellerConversation, conversationInput } from './seller-conversations.js';
 import helmet from "helmet";
 import cookieParser from "cookie-parser";
@@ -337,7 +338,7 @@ export const chatLive = createChatLive({
       const input = conversationInput.parse(value);
       if (['agree', 'refund'].includes(input.action))
         throw new AppError('Xác nhận hoàn tiền qua giao diện giao dịch để xác minh lại danh tính.', 403);
-      await sellerConversation(store, user.id, topic.slice(6), input.action, input.body, input.request_id);
+      await sellerConversation(store, user.id, topic.slice(6), input.action, input.body, input.request_id, input.attachment_ids);
       return;
     }
     const input = supportMessage.parse(value);
@@ -360,6 +361,9 @@ app.post('/api/chat/live-ticket', limiter(30, 60000, 'chat-ticket'), async (req,
 app.use('/api', (req, res, next) => {
   if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) &&
       /^\/(?:order-chat|tickets|orders|seller|admin)(?:\/|$)/i.test(req.path)) {
+    // Uploads are private drafts, not conversation changes. Publish only when
+    // a message atomically claims its files, rather than refresh every chat.
+    if (/^\/order-chat\/[0-9a-f-]{36}\/attachments\/[0-9a-f-]{36}\/?$/i.test(req.path)) return next();
     const item = /^\/order-chat\/([0-9a-f-]{36})\/?$/i.exec(req.path)?.[1];
     res.on('finish', () => {
       if (res.statusCode >= 400) return;
@@ -370,6 +374,7 @@ app.use('/api', (req, res, next) => {
   next();
 });
 app.use('/api', passwordTransport.middleware.bind(passwordTransport));
+app.use('/api', chatAttachmentsRouter({ store, mode: config.mode, auth, limiter }));
 app.use("/api/auth/mfa", mfaRouter({ config, auth, limiter, setAuth }));
 app.use('/api', categoriesRouter({ categories: categoryStore, auth, admin, limiter, store, publicRead }));
 app.use("/api/auth/admin-otp", adminOtp.router({ auth, limiter }));

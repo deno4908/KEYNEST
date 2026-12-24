@@ -6,7 +6,8 @@ export const conversationInput = z.object({
   action: z.enum(['message', 'request', 'agree', 'reject', 'refund']),
   body: z.string().trim().max(3000).default(''),
   request_id: z.uuid().optional(),
-}).strict();
+  attachment_ids: z.array(z.uuid()).max(4).refine(ids => new Set(ids).size === ids.length).default([]),
+}).strict().refine(input => input.action === 'message' || input.attachment_ids.length === 0, { message: 'Chỉ đính kèm tệp vào tin nhắn.' });
 
 export function itemPaidAmount(order, itemId) {
   let cumulative = 0n;
@@ -44,6 +45,7 @@ export async function sellerConversation(
   action = "read",
   body = "",
   requestId = null,
+  attachmentIds = [],
 ) {
   if (!store.db)
     return store.query(
@@ -53,6 +55,7 @@ export async function sellerConversation(
         p_action: action,
         p_body: body,
         p_request: requestId,
+        ...(attachmentIds.length ? { p_attachments: attachmentIds } : {}),
       }),
     );
   const db = store.db;
@@ -85,9 +88,9 @@ export async function sellerConversation(
   if (action === "message") {
     if (user.role === 'admin' && actor !== order.user_id) throw new AppError('Quản trị viên chỉ được xem cuộc trò chuyện. Hãy phản hồi qua yêu cầu hỗ trợ.', 403);
     if (
-      !body.trim() ||
+      (!body.trim() && !attachmentIds.length) ||
       body.length > 3000 ||
-      !requestId
+      !requestId || attachmentIds.length > 4 || new Set(attachmentIds).size !== attachmentIds.length
     )
       throw new AppError("Tin nhắn không hợp lệ.");
     const existing = db.seller_chat_messages.find(
@@ -95,10 +98,13 @@ export async function sellerConversation(
     );
     if (
       existing &&
-      (existing.item_id !== itemId || existing.body !== body.trim())
+      (existing.item_id !== itemId || existing.body !== body.trim() || JSON.stringify(existing.attachment_ids || []) !== JSON.stringify(attachmentIds))
     )
       throw new AppError("Mã gửi đã được sử dụng.", 409);
     if (!existing) {
+      const files = attachmentIds.map(id => db.order_chat_attachments?.find(file => file.id === id));
+      if (files.some(file => !file || file.item_id !== itemId || file.author_id !== actor || !file.ready || file.message_id || Date.parse(file.created_at) <= Date.now() - 86400000))
+        throw new AppError('Tệp chưa sẵn sàng, đã dùng hoặc không thuộc cuộc trò chuyện.', 409);
       const id = randomUUID();
       db.seller_chat_messages.push({
         id,
@@ -106,8 +112,10 @@ export async function sellerConversation(
         author_id: actor,
         body: body.trim(),
         request_id: requestId,
+        attachment_ids: attachmentIds,
         created_at: new Date().toISOString(),
       });
+      for (const file of files) file.message_id = id;
       db.notifications ||= [];
       const incoming = new Set(db.seller_chat_messages
         .filter(m => m.item_id === itemId && m.author_id !== actor)
@@ -262,6 +270,8 @@ export async function sellerConversation(
         body,
         created_at,
         role: author_id === order.user_id ? "customer" : "seller",
+        attachments: (db.order_chat_attachments || []).filter(file => file.message_id === id && file.ready)
+          .map(({ id, name, mime, bytes, width, height }) => ({ id, name, mime, bytes, width, height })),
       })),
   };
 }

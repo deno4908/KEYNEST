@@ -1,10 +1,16 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
+import type { CSSProperties } from 'react';
 import { createPortal } from "react-dom";
-import { date, money, post } from "./api";
+import { api, date, money, post, statuses } from "./api";
 import { Modal, useStore } from "./App";
-import { Send, MessageCircle } from 'lucide-react';
+import { ArrowDown, ArrowLeft, Check, ChevronDown, Copy, FileText, Headphones, ImagePlus, Info, LoaderCircle, MessageCircle, Package, Paperclip, RotateCcw, Search, Send, ShieldCheck, Smile, Sparkles, X } from 'lucide-react';
 import './order-chat.css';
 import { useChatLive } from "./useChatLive";
+import { ChatAttachment } from './ChatAttachment';
+import { CHAT_FILE_ACCEPT, CHAT_FILE_COUNT, CHAT_FILE_LIMIT, CHAT_FILE_TYPES, chatFileExtension, chatFileSize } from '../shared/chat-attachments.js';
+import type { ChatAttachment as Attachment } from '../shared/chat-attachments.js';
+
+type DraftFile = { id: string; file: File; preview: string; uploaded?: Attachment };
 
 export type SellerDispute = {
   order_id: string;
@@ -32,7 +38,7 @@ type Conversation = {
   variant_name: string;
   can_request: boolean;
   dispute: SellerDispute | null;
-  messages: { id: string; body: string; role: string; created_at: string }[];
+  messages: { id: string; body: string; role: string; created_at: string; attachments?: Attachment[] }[];
 };
 const state: Record<string, string> = {
   open: "Đang chờ phản hồi",
@@ -40,6 +46,15 @@ const state: Record<string, string> = {
   rejected: "Admin đã từ chối yêu cầu",
   refunded: "Đã hoàn tiền",
 };
+const chatDay = new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', year: 'numeric' });
+const chatTime = new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit' });
+const emojis = ['😊', '👍', '🙏', '❤️', '🎉', '👋', '✅', '🤝'];
+function dayLabel(value: string) {
+  const day = chatDay.format(new Date(value));
+  if (day === chatDay.format(new Date())) return 'Hôm nay';
+  if (day === chatDay.format(new Date(Date.now() - 86400000))) return 'Hôm qua';
+  return day;
+}
 
 export function OrderChatButton({
   itemId,
@@ -83,88 +98,273 @@ export function OrderChat({
     [requesting, setRequesting] = useState(false),
     [decision, setDecision] = useState("");
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
+  const [touchInput] = useState(() => window.matchMedia('(pointer: coarse)').matches);
+  const [viewport, setViewport] = useState<{ height: number; top: number; keyboard: boolean } | null>(null);
+  useEffect(() => {
+    const visual = window.visualViewport;
+    let frame = 0;
+    const measure = () => {
+      frame = 0;
+      if (!window.matchMedia('(max-width: 600px), (max-width: 899px) and (max-height: 500px)').matches) { setViewport(null); return; }
+      const height = Math.max(160, Math.round(visual?.height || window.innerHeight));
+      const top = Math.max(0, Math.round(visual?.offsetTop || 0));
+      const keyboard = height < window.innerHeight - 120;
+      setViewport(previous => previous?.height === height && previous.top === top && previous.keyboard === keyboard ? previous : { height, top, keyboard });
+    };
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(measure); };
+    measure();
+    window.addEventListener('resize', schedule);
+    visual?.addEventListener('resize', schedule);
+    visual?.addEventListener('scroll', schedule);
+    return () => { cancelAnimationFrame(frame); window.removeEventListener('resize', schedule); visual?.removeEventListener('resize', schedule); visual?.removeEventListener('scroll', schedule); };
+  }, []);
+  const [files, setFiles] = useState<DraftFile[]>([]), [uploadProgress, setUploadProgress] = useState('');
+  const [dragging, setDragging] = useState(false);
+  const imageInput = useRef<HTMLInputElement>(null), fileInput = useRef<HTMLInputElement>(null);
+  const filesRef = useRef(files);
+  const uploadController = useRef<AbortController | null>(null);
+  filesRef.current = files;
+  useEffect(() => () => { uploadController.current?.abort(); for (const file of filesRef.current) if (file.preview) URL.revokeObjectURL(file.preview); }, []);
+  const [detailsOpen, setDetailsOpen] = useState(() => window.matchMedia('(min-width: 900px)').matches);
+  const [searchOpen, setSearchOpen] = useState(false), [query, setQuery] = useState('');
+  const [emojiOpen, setEmojiOpen] = useState(false), [copied, setCopied] = useState(false);
+  const [awayFromLatest, setAwayFromLatest] = useState(false), [unreadCount, setUnreadCount] = useState(0);
+  const detailsId = useId(), searchId = useId(), emojiId = useId(), composerHintId = useId();
   const readOnly = data?.can_message === undefined ? admin || user?.role === 'admin' : !data.can_message;
   const viewerRole = data?.viewer_role || (user?.role === 'seller' ? 'seller' : 'customer');
   const logRef = useRef<HTMLDivElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
   const followLatest = useRef(true);
+  const previousMessage = useRef<string | undefined>(undefined);
   const lastMessage = data?.messages.at(-1)?.id;
+  const hasConversation = data !== null;
   useEffect(() => {
-    if (followLatest.current && logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
-  }, [lastMessage]);
-  useEffect(() => { setData(null); }, [itemId, user?.id]);
+    if (viewport?.keyboard) setDetailsOpen(false);
+  }, [viewport?.keyboard]);
+  useEffect(() => {
+    const log = logRef.current;
+    if (!log) return;
+    const observer = new ResizeObserver(() => { if (followLatest.current) log.scrollTop = log.scrollHeight; });
+    observer.observe(log);
+    return () => observer.disconnect();
+  }, [hasConversation, requesting]);
+  const scrollToLatest = () => {
+    followLatest.current = true;
+    if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
+    setAwayFromLatest(false);
+    setUnreadCount(0);
+  };
+  useEffect(() => {
+    if (followLatest.current) scrollToLatest();
+    else if (lastMessage && previousMessage.current && lastMessage !== previousMessage.current) {
+      const previousIndex = data?.messages.findIndex(message => message.id === previousMessage.current) ?? -1;
+      setUnreadCount(count => count + (previousIndex >= 0 ? (data?.messages.length ?? 0) - previousIndex - 1 : 1));
+    }
+    previousMessage.current = lastMessage;
+  }, [lastMessage, requesting, files.length]);
+  useEffect(() => {
+    const textarea = composerRef.current;
+    if (textarea) {
+      textarea.style.height = 'auto';
+      textarea.style.height = `${Math.min(textarea.scrollHeight, 112)}px`;
+    }
+  }, [body, requesting, detailsOpen, hasConversation]);
+  useEffect(() => {
+    uploadController.current?.abort(new Error('Cuộc trò chuyện đã thay đổi.'));
+    setData(null);
+    setBody('');
+    for (const file of filesRef.current) if (file.preview) URL.revokeObjectURL(file.preview);
+    setFiles([]);
+    setQuery('');
+    setCopied(false);
+    setRequestId(crypto.randomUUID());
+    followLatest.current = true;
+    previousMessage.current = undefined;
+    setAwayFromLatest(false);
+    setUnreadCount(0);
+  }, [itemId, user?.id]);
   const live = useChatLive<Conversation>(`order:${itemId}`, user?.id, next => {
     setData(next);
     setError('');
   }, setError);
   const send = async (action: string) => {
-    if (busy || (action === 'message' && (readOnly || !body.trim()))) return;
+    if (busy || (action === 'message' && (readOnly || !live.connected || (!body.trim() && !files.length)))) return;
     setBusy(true);
     setError("");
+    const controller = new AbortController();
+    uploadController.current = controller;
+    const uploadTimeout = action === 'message' && files.length ? window.setTimeout(() => controller.abort(new Error('Tải tệp quá lâu. Vui lòng thử lại.')), 120000) : undefined;
     try {
+      const attachmentIds: string[] = [];
+      if (action === 'message') for (const [index, file] of files.entries()) {
+        setUploadProgress(`Đang tải tệp ${index + 1}/${files.length}…`);
+        const uploaded = file.uploaded || await api<Attachment>(`/order-chat/${itemId}/attachments/${file.id}`, {
+          method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.file.name) }, body: file.file, signal: controller.signal,
+        });
+        attachmentIds.push(uploaded.id);
+        setFiles(current => current.map(row => row.id === file.id ? { ...row, uploaded } : row));
+      }
+      setUploadProgress('');
+      if (controller.signal.aborted) throw controller.signal.reason;
       const command = {
           action,
           body: action === "message" ? body : reason,
           ...(action === "message" ? { request_id: requestId } : {}),
+          ...(attachmentIds.length ? { attachment_ids: attachmentIds } : {}),
         };
       if (['agree', 'refund'].includes(action)) setData(await post<Conversation>(`/order-chat/${itemId}`, command));
       else await live.send(command);
       if (action === "message") {
         followLatest.current = true;
         setBody("");
+        for (const file of files) if (file.preview) URL.revokeObjectURL(file.preview);
+        setFiles([]);
         setRequestId(crypto.randomUUID());
+        setEmojiOpen(false);
+        setQuery('');
+        requestAnimationFrame(() => { scrollToLatest(); composerRef.current?.focus(); });
       } else {
         setRequesting(false);
         setDecision("");
         setReason("");
       }
     } catch (e) {
-      setError((e as Error).message);
+      setError(controller.signal.aborted ? (controller.signal.reason as Error)?.message || 'Đã hủy tải tệp. Bản nháp vẫn được giữ.' : (e as Error).message);
     } finally {
+      window.clearTimeout(uploadTimeout);
+      uploadController.current = null;
       setBusy(false);
+      setUploadProgress('');
     }
   };
   const pending =
     data?.dispute && ["open", "agreed"].includes(data.dispute.status);
+  const visibleMessages = data?.messages.filter(message => [message.body, ...(message.attachments || []).map(file => file.name)].some(text => text.toLocaleLowerCase('vi').includes(query.trim().toLocaleLowerCase('vi')))) ?? [];
+  const addFiles = (selected: FileList | File[]) => {
+    if (busy || readOnly) return;
+    const incoming = Array.from(selected);
+    if (files.length + incoming.length > CHAT_FILE_COUNT) { setError('Mỗi tin nhắn đính kèm tối đa 4 tệp.'); return; }
+    if (incoming.some(file => !file.size || file.size > CHAT_FILE_LIMIT)) { setError('Mỗi tệp phải có nội dung và không vượt quá 8 MB.'); return; }
+    if (incoming.some(file => !CHAT_FILE_TYPES[chatFileExtension(file.name)])) { setError('Chọn ảnh JPG, PNG, WebP hoặc tệp PDF, TXT, CSV, ZIP, DOCX, XLSX.'); return; }
+    setError(''); setEmojiOpen(false);
+    setFiles([...files, ...incoming.map(file => ({ id: crypto.randomUUID(), file,
+      preview: ['image/jpeg', 'image/png', 'image/webp'].includes(file.type) ? URL.createObjectURL(file) : '' }))]);
+    setRequestId(crypto.randomUUID());
+  };
+  const removeFile = (id: string) => {
+    const file = files.find(row => row.id === id);
+    if (file?.preview) URL.revokeObjectURL(file.preview);
+    setFiles(files.filter(row => row.id !== id));
+    setRequestId(crypto.randomUUID());
+  };
+  const suggestions = viewerRole === 'seller' ? [
+    { label: 'Xác nhận đơn', body: 'Chào bạn! Mình đã nhận được đơn hàng và sẽ kiểm tra cho bạn nhé.' },
+    { label: 'Hướng dẫn sử dụng', body: 'Bạn cần hỗ trợ ở bước nào khi sử dụng sản phẩm?' },
+    { label: 'Cần thêm thông tin', body: 'Bạn mô tả thêm vấn đề đang gặp để mình kiểm tra nhé.' },
+  ] : [
+    { label: 'Tình trạng đơn', body: 'Chào shop, cho mình hỏi tình trạng đơn hàng hiện tại nhé.' },
+    { label: 'Hướng dẫn sử dụng', body: 'Shop hướng dẫn mình cách sử dụng sản phẩm này nhé.' },
+    { label: 'Cần hỗ trợ', body: 'Mình đang gặp vấn đề với sản phẩm, shop hỗ trợ mình nhé.' },
+  ];
+  const insertDraft = (text: string, append = false) => {
+    const textarea = composerRef.current;
+    const start = append ? body.length : textarea?.selectionStart ?? body.length;
+    const end = append ? body.length : textarea?.selectionEnd ?? body.length;
+    const insert = append && body && !body.endsWith('\n') ? `\n${text}` : text;
+    if (body.length - (end - start) + insert.length > 3000) return;
+    setBody(body.slice(0, start) + insert + body.slice(end));
+    setRequestId(crypto.randomUUID());
+    setEmojiOpen(false);
+    requestAnimationFrame(() => { textarea?.focus(); textarea?.setSelectionRange(start + insert.length, start + insert.length); });
+  };
+  const copyOrderNumber = async () => {
+    if (!data) return;
+    try { await navigator.clipboard.writeText(data.order_number); setCopied(true); }
+    catch { setError('Không thể sao chép. Bạn có thể chọn mã đơn trong phần thông tin.'); }
+  };
   return (
     <Modal
-      className="order-chat-modal"
+      className={`order-chat-modal${viewport && viewport.height < 560 ? ' order-chat-compact' : ''}${viewport?.keyboard ? ' order-chat-keyboard-open' : ''}`}
+      style={viewport ? { '--order-chat-height': `${viewport.height}px`, '--order-chat-top': `${viewport.top}px` } as CSSProperties : undefined}
       title={<span className="order-chat-heading">
-        <span className="order-chat-heading-icon" aria-hidden="true"><MessageCircle size={22} /></span>
+        <span className="order-chat-heading-icon" aria-hidden="true">{requesting ? <RotateCcw size={23} /> : <MessageCircle size={25} />}</span>
         <span className="order-chat-heading-copy"><span>{requesting ? 'Yêu cầu hoàn tiền' : readOnly ? 'Theo dõi cuộc trò chuyện' : viewerRole === 'seller' ? 'Chat với người mua' : data?.seller_name || 'Chat với người bán'}</span><small>{requesting ? 'Hỗ trợ xử lý đơn hàng' : 'Trao đổi về sản phẩm và đơn hàng'}</small></span>
       </span>}
       close={() => !busy && close()}
     >
-      <div className="order-chat-intro"><MessageCircle size={20} /><div><strong>{data ? `${data.order_number} · ${data.name}` : 'Đang tải cuộc trò chuyện…'}</strong><p>KEYNEST có thể xem để hỗ trợ đơn hàng.</p></div></div>
+      <div className="order-chat-context">
+        <div className="order-chat-intro"><Package size={19} /><div><span>ĐƠN HÀNG</span><strong>{data ? `${data.order_number} · ${data.name}` : 'Đang tải cuộc trò chuyện…'}</strong></div></div>
+        {data && <span className={`order-chat-order-status${data.order_status === 'completed' ? ' is-completed' : ''}`}>{statuses[data.order_status] || data.order_status}</span>}
+      </div>
       {error && (
         <p className="form-error" role="alert">
           {error}
         </p>
       )}
-      <p className="order-chat-connection" role="status">{live.connected ? 'Đã kết nối chat trực tiếp' : 'Đang kết nối lại chat…'}</p>
-      {data && (
-        <>
+      <div className="order-chat-toolbar">
+        <p className={`order-chat-connection${live.connected ? ' is-connected' : ''}`} role="status"><span aria-hidden="true" />{live.connected ? 'Đã kết nối chat trực tiếp' : 'Đang kết nối lại chat…'}</p>
+        <div className="order-chat-toolbar-actions">
+          {!requesting && <button type="button" className={`icon-button${searchOpen ? ' is-active' : ''}`} disabled={!data} aria-label="Tìm tin nhắn" title="Tìm tin nhắn" aria-expanded={searchOpen} aria-controls={searchId} onClick={() => { setSearchOpen(!searchOpen); setQuery(''); }}><Search size={18} /></button>}
+          <button type="button" className={`icon-button${detailsOpen ? ' is-active' : ''}`} disabled={!data} aria-label="Thông tin đơn hàng" title="Thông tin đơn hàng" aria-expanded={detailsOpen} aria-controls={detailsId} onClick={() => setDetailsOpen(!detailsOpen)}><Info size={18} /></button>
+        </div>
+      </div>
+      {!data && <div className="order-chat-loading"><LoaderCircle size={28} className="order-chat-spinner" /><strong>Đang tải cuộc trò chuyện</strong><p>Thông tin đơn và lịch sử tin nhắn sẽ xuất hiện tại đây.</p></div>}
+      {data && <div className={`order-chat-workspace${detailsOpen ? ' has-details' : ''}`}>
+        <div className="order-chat-main">
           {!requesting && <>
+          {searchOpen && <div className="order-chat-search" id={searchId}>
+            <Search size={17} aria-hidden="true" /><input autoFocus aria-label="Tìm trong cuộc trò chuyện" value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setSearchOpen(false); setQuery(''); composerRef.current?.focus(); } }} placeholder="Tìm trong cuộc trò chuyện…" maxLength={3000} />
+            <span>{query.trim() ? `${visibleMessages.length} kết quả` : `${data.messages.length} tin nhắn`}</span>
+            <button type="button" className="icon-button" aria-label="Đóng tìm kiếm" onClick={() => { setSearchOpen(false); setQuery(''); }}><X size={16} /></button>
+          </div>}
+          <div className="order-chat-thread">
           <div
             className="order-chat-messages"
             ref={logRef}
-            onScroll={() => { const el = logRef.current; if (el) followLatest.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60; }}
+            onScroll={() => { const el = logRef.current; if (el) { const near = el.scrollHeight - el.scrollTop - el.clientHeight < 60; followLatest.current = near; setAwayFromLatest(!near); if (near) setUnreadCount(0); } }}
             role="log"
             aria-label="Tin nhắn đơn hàng"
             aria-live="polite"
           >
-            {!data.messages.length && <div className="order-chat-empty"><MessageCircle size={32} /><strong>Bắt đầu cuộc trò chuyện</strong><p>Gửi lời nhắn để trao đổi về sản phẩm và đơn hàng.</p></div>}
-            {data.messages.map((m) => (
-              <article key={m.id} className={!readOnly && m.role === viewerRole ? 'chat-message chat-message-own' : 'chat-message'}>
-                <strong>
-                  {!readOnly && m.role === viewerRole ? 'Bạn' : m.role === "seller" ? "Người bán" : "Người mua"}
-                </strong>
-                <p className="seller-preserve">{m.body}</p>
-                <small>{date(m.created_at)}</small>
-              </article>
-            ))}
+            {!data.messages.length && <div className="order-chat-empty"><span className="order-chat-empty-icon"><MessageCircle size={35} /><Sparkles size={16} /></span><span className="order-chat-eyebrow">MỌI TRAO ĐỔI, MỘT NƠI</span><strong>Bắt đầu cuộc trò chuyện</strong><p>Hỏi về sản phẩm, theo dõi đơn hàng hoặc trao đổi trực tiếp với {viewerRole === 'seller' ? 'người mua' : 'người bán'}.</p><small><ShieldCheck size={14} />KEYNEST có thể xem để hỗ trợ đơn hàng.</small></div>}
+            {!!data.messages.length && !visibleMessages.length && <div className="order-chat-empty"><Search size={30} /><strong>Không tìm thấy tin nhắn</strong><p>Thử từ khóa khác hoặc xóa nội dung tìm kiếm.</p><button type="button" className="button button-outline button-small" onClick={() => setQuery('')}>Xóa tìm kiếm</button></div>}
+            {visibleMessages.map((m, index) => {
+              const own = !readOnly && m.role === viewerRole;
+              const previous = visibleMessages[index - 1];
+              const newDay = !previous || chatDay.format(new Date(previous.created_at)) !== chatDay.format(new Date(m.created_at));
+              const grouped = !newDay && previous.role === m.role && Date.parse(m.created_at) - Date.parse(previous.created_at) < 300000;
+              const sender = own ? 'Bạn' : m.role === 'seller' ? data.seller_name || 'Người bán' : m.role === 'admin' ? 'KEYNEST' : 'Người mua';
+              return <Fragment key={m.id}>
+                {newDay && <div className="order-chat-day"><span>{dayLabel(m.created_at)}</span></div>}
+                <article className={`chat-message${own ? ' chat-message-own' : ''}${grouped ? ' chat-message-grouped' : ''}`}>
+                  <span className="chat-message-avatar" aria-hidden="true">{m.role === 'seller' ? <Package size={15} /> : m.role === 'admin' ? <ShieldCheck size={15} /> : <MessageCircle size={15} />}</span>
+                  <div className="chat-message-content">
+                    {!grouped && <strong>{sender}{!own && m.role === 'seller' && <span>Người bán</span>}</strong>}
+                    {m.body && <p className="seller-preserve">{m.body}</p>}
+                    {!!m.attachments?.length && <div className="chat-message-attachments">{m.attachments.map(file => <ChatAttachment key={file.id} itemId={itemId} file={file} onImageLoad={() => { if (followLatest.current) scrollToLatest(); }} />)}</div>}
+                    <small><time dateTime={m.created_at} title={date(m.created_at)}>{chatTime.format(new Date(m.created_at))}</time>{own && <span title="Tin nhắn đã được lưu"><Check size={12} />Đã gửi</span>}</small>
+                  </div>
+                </article>
+              </Fragment>;
+            })}
           </div>
-          {readOnly && <p className="order-chat-readonly">Chế độ xem dành cho quản trị viên. Phản hồi khách hàng qua mục Hỗ trợ.</p>}
+          {awayFromLatest && !query.trim() && <button type="button" className="order-chat-jump" onClick={scrollToLatest}><ArrowDown size={15} />{unreadCount ? `${unreadCount} tin nhắn mới` : 'Tin nhắn mới nhất'}</button>}
+          </div>
+          {readOnly && <p className="order-chat-readonly"><ShieldCheck size={18} /><span>Chế độ xem dành cho quản trị viên. Phản hồi khách hàng qua mục Hỗ trợ.</span></p>}
           {!readOnly && (
+            <div className={`order-chat-compose-area${dragging ? ' is-dragging' : ''}`}
+              onDragOver={event => { if (!busy && event.dataTransfer.types.includes('Files')) { event.preventDefault(); setDragging(true); } }}
+              onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false); }}
+              onDrop={event => { event.preventDefault(); setDragging(false); addFiles(event.dataTransfer.files); }}>
+              <input type="file" hidden multiple accept=".jpg,.jpeg,.png,.webp" ref={imageInput} aria-label="Chọn ảnh đính kèm" onChange={event => { if (event.target.files) addFiles(event.target.files); event.target.value = ''; }} />
+              <input type="file" hidden multiple accept={CHAT_FILE_ACCEPT} ref={fileInput} aria-label="Chọn tệp đính kèm" onChange={event => { if (event.target.files) addFiles(event.target.files); event.target.value = ''; }} />
+              <div className="order-chat-suggestions" aria-label="Gợi ý tin nhắn"><Sparkles size={15} aria-hidden="true" />{suggestions.map(suggestion => <button key={suggestion.label} type="button" disabled={busy} onClick={() => insertDraft(suggestion.body, true)}>{suggestion.label}</button>)}</div>
+              {!!files.length && <div className="order-chat-draft-files" aria-label="Tệp chờ gửi">{files.map(file => <div className="order-chat-draft-file" key={file.id}>
+                {file.preview ? <img src={file.preview} alt={`Xem trước ${file.file.name}`} /> : <span className="order-chat-draft-file-icon"><FileText size={20} /></span>}
+                <div><strong>{file.file.name}</strong><small>{chatFileSize(file.file.size)}{file.uploaded ? ' · Đã tải lên' : ''}</small></div>
+                <button type="button" className="icon-button" aria-label={`Bỏ ${file.file.name}`} disabled={busy} onClick={() => removeFile(file.id)}><X size={14} /></button>
+              </div>)}</div>}
+              {uploadProgress && <p className="order-chat-upload-progress" aria-live="polite"><LoaderCircle size={14} className="order-chat-spinner" />{uploadProgress}<button type="button" onClick={() => uploadController.current?.abort(new Error('Đã hủy tải tệp. Bản nháp vẫn được giữ để gửi lại.'))}>Hủy tải</button></p>}
             <form
               className="order-chat-composer"
               onSubmit={(e) => {
@@ -173,27 +373,45 @@ export function OrderChat({
               }}
             >
               <textarea
+                ref={composerRef}
                 aria-label="Tin nhắn"
+                aria-describedby={composerHintId}
                 disabled={busy}
                 value={body}
                 onChange={(e) => {
                   setBody(e.target.value);
                   setRequestId(crypto.randomUUID());
                 }}
-                required
-                placeholder="Nhập tin nhắn…"
+                required={!files.length}
+                enterKeyHint={touchInput ? 'enter' : 'send'}
+                onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); addFiles(event.clipboardData.files); } }}
+                placeholder={viewerRole === 'seller' ? 'Viết tin nhắn cho người mua…' : 'Viết tin nhắn cho người bán…'}
                 onKeyDown={e => {
-                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send('message'); }
+                  if (e.key === 'Enter' && !touchInput && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); void send('message'); }
                 }}
                 maxLength={3000}
                 rows={1}
               />
-              <button className="button" aria-label="Gửi tin nhắn" disabled={busy || !live.connected || !body.trim()}>
-                <Send size={19} />
+              <button className="button" aria-label="Gửi tin nhắn" disabled={busy || !live.connected || (!body.trim() && !files.length)}>
+                {busy ? <LoaderCircle size={19} className="order-chat-spinner" /> : <Send size={19} />}
               </button>
             </form>
+            <div className="order-chat-composer-footer">
+              <div className="order-chat-file-actions">
+                <button type="button" className="icon-button" title="Gửi ảnh JPG, PNG, WebP · tối đa 8 MB/ảnh" aria-label="Gửi ảnh" disabled={busy || files.length >= CHAT_FILE_COUNT} onClick={() => imageInput.current?.click()}><ImagePlus size={19} /></button>
+                <button type="button" className="icon-button" title="Đính kèm tệp · tối đa 8 MB/tệp, 4 tệp/tin nhắn" aria-label="Đính kèm tệp" disabled={busy || files.length >= CHAT_FILE_COUNT} onClick={() => fileInput.current?.click()}><Paperclip size={18} /></button>
+              </div>
+              <div className="order-chat-emoji-wrap" onKeyDown={event => { if (event.key === 'Escape' && emojiOpen) { event.stopPropagation(); setEmojiOpen(false); composerRef.current?.focus(); } }}>
+                <button type="button" className={`icon-button${emojiOpen ? ' is-active' : ''}`} disabled={busy} aria-label="Chọn biểu cảm" aria-expanded={emojiOpen} aria-controls={emojiId} onClick={() => setEmojiOpen(!emojiOpen)}><Smile size={18} /></button>
+                {emojiOpen && <div id={emojiId} className="order-chat-emoji-picker" role="group" aria-label="Biểu cảm">{emojis.map(emoji => <button type="button" key={emoji} disabled={busy} aria-label={`Chèn ${emoji}`} onClick={() => insertDraft(emoji)}>{emoji}</button>)}</div>}
+              </div>
+              <small id={composerHintId}>{touchInput ? 'Nhấn nút gửi để gửi tin nhắn' : <><kbd>Enter</kbd> gửi · <kbd>Shift + Enter</kbd> xuống dòng</>}</small>
+              <span className={body.length >= 2900 ? 'is-near-limit' : ''}>{body.length.toLocaleString('vi-VN')}/3.000</span>
+            </div>
+            </div>
           )}
           </>}
+          {requesting && <div className="order-chat-refund-heading"><button type="button" className="icon-button" aria-label="Quay lại chat" disabled={busy} onClick={() => setRequesting(false)}><ArrowLeft size={18} /></button><div><strong>Giải quyết vấn đề đơn hàng</strong><p>Gửi yêu cầu để hai bên cùng xem xét.</p></div></div>}
           <div className={`order-chat-tools${requesting ? ' order-chat-tools-expanded' : ''}`}>
           {data.dispute && (
             <section className="order-dispute-card">
@@ -222,14 +440,6 @@ export function OrderChat({
                   </button>
                 )}
             </section>
-          )}
-          {!requesting && !readOnly && !data.dispute && data.can_request && (
-            <button
-              className="button button-outline"
-              onClick={() => setRequesting(!requesting)}
-            >
-              Yêu cầu hoàn tiền
-            </button>
           )}
           {requesting && (
             <form
@@ -308,8 +518,21 @@ export function OrderChat({
             </form>
           )}
           </div>
-        </>
-      )}
+          {!requesting && !readOnly && !data.dispute && data.can_request && <div className="order-chat-help-bar"><span><Headphones size={14} />Có vấn đề với đơn hàng?</span><button type="button" onClick={() => setRequesting(true)}>Yêu cầu hoàn tiền <ChevronDown size={14} /></button></div>}
+        </div>
+        {detailsOpen && <aside className="order-chat-details" id={detailsId} aria-label="Chi tiết đơn hàng">
+          <div className="order-chat-details-heading"><span>THÔNG TIN ĐƠN HÀNG</span><button type="button" className="icon-button" aria-label="Ẩn thông tin đơn hàng" onClick={() => setDetailsOpen(false)}><X size={16} /></button></div>
+          <div className="order-chat-product-card"><span className="order-chat-product-icon"><Package size={29} /></span><strong>{data.name}</strong><p>{data.variant_name}</p><span className={`order-chat-order-status${data.order_status === 'completed' ? ' is-completed' : ''}`}>{statuses[data.order_status] || data.order_status}</span></div>
+          <dl className="order-chat-order-facts">
+            <div><dt>Mã đơn hàng</dt><dd><span>{data.order_number}</span><button type="button" className="icon-button" aria-label={copied ? 'Đã sao chép mã đơn hàng' : 'Sao chép mã đơn hàng'} title={copied ? 'Đã sao chép' : 'Sao chép mã đơn'} onClick={() => void copyOrderNumber()}>{copied ? <Check size={14} /> : <Copy size={14} />}</button></dd></div>
+            <div><dt>Người bán</dt><dd>{data.seller_name || 'Cửa hàng'}</dd></div>
+            <div><dt>Số lượng</dt><dd>{data.quantity}</dd></div>
+            <div><dt>Giá trị đơn hàng</dt><dd>{money(data.order_total)}</dd></div>
+          </dl>
+          <div className="order-chat-support-note"><ShieldCheck size={19} /><div><strong>Hỗ trợ cùng KEYNEST</strong><p>KEYNEST có thể xem cuộc trò chuyện để hỗ trợ và giải quyết vấn đề của đơn hàng.</p></div></div>
+          <p className="order-chat-safety-note">Không chia sẻ mật khẩu hoặc mã OTP trong cuộc trò chuyện.</p>
+        </aside>}
+      </div>}
     </Modal>
   );
 }

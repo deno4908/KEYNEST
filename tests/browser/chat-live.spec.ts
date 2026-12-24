@@ -2,18 +2,24 @@ import { test, expect } from '@playwright/test';
 import type { WebSocketRoute } from '@playwright/test';
 import { accountLegal, orderLegal } from '../helpers/legal.js';
 import { SELLER_TERMS_VERSION } from '../../shared/seller-terms.js';
+import sharp from 'sharp';
 
 const origin = 'http://127.0.0.1:5173';
 const headers = { Origin: origin, 'X-App-Request': 'keynest' };
 
+test.beforeEach(async ({ context }) => {
+  await context.addInitScript(() => localStorage.setItem('kn-academic-notice-dismissed-v1', '1'));
+});
+
 test('buyer and seller chat over the real WebSocket proxy without polling and recover missed messages', async ({ page, browser, request }, info) => {
-  test.setTimeout(90000);
+  test.setTimeout(120000);
   // Never create these test accounts/orders against a hosted project.
   await expect.poll(async () => {
     try { const response = await request.get('/api/health'); return response.ok() ? (await response.json()).mode : null; }
     catch { return null; }
   }, { timeout: 30000 }).toBe('demo');
   const sellerContext = await browser.newContext({ baseURL: origin });
+  await sellerContext.addInitScript(() => localStorage.setItem('kn-academic-notice-dismissed-v1', '1'));
   try {
     const suffix = crypto.randomUUID().slice(0, 8);
     const registered = await sellerContext.request.post('/api/auth/register', { headers, data: {
@@ -58,7 +64,7 @@ test('buyer and seller chat over the real WebSocket proxy without polling and re
     });
     const reads: string[] = [], errors: string[] = [];
     for (const tab of [page, sellerPage]) {
-      tab.on('request', req => { if (req.method() === 'GET' && /\/api\/(order-chat\/|seller\/support)/.test(req.url())) reads.push(req.url()); });
+      tab.on('request', req => { if (req.method() === 'GET' && /\/api\/(order-chat\/|seller\/support)/.test(req.url()) && !req.url().includes('/attachments/')) reads.push(req.url()); });
       tab.on('pageerror', error => errors.push(error.message));
     }
     await Promise.all([page.goto(`/orders/${order.id}`), sellerPage.goto('/seller?tab=sales')]);
@@ -73,6 +79,19 @@ test('buyer and seller chat over the real WebSocket proxy without polling and re
     await sellerDialog.getByRole('textbox', { name: 'Tin nhắn', exact: true }).fill('Seller live reply');
     await sellerDialog.getByRole('button', { name: 'Gửi tin nhắn', exact: true }).click();
     await expect(buyerDialog.getByRole('log')).toContainText('Seller live reply');
+    const png = await sharp({ create: { width: 80, height: 50, channels: 3, background: '#deb69a' } }).png().toBuffer();
+    await buyerDialog.getByLabel('Chọn ảnh đính kèm', { exact: true }).setInputFiles({ name: 'Ảnh sản phẩm.png', mimeType: 'image/png', buffer: png });
+    await buyerDialog.getByLabel('Chọn tệp đính kèm', { exact: true }).setInputFiles({ name: 'huong-dan.txt', mimeType: 'text/plain', buffer: Buffer.from('Tài liệu trao đổi về đơn hàng.') });
+    await expect(buyerDialog.getByLabel('Tệp chờ gửi')).toContainText('Ảnh sản phẩm.png');
+    await buyerDialog.getByRole('button', { name: 'Gửi tin nhắn', exact: true }).click();
+    await expect(buyerDialog.getByLabel('Tệp chờ gửi', { exact: true })).toHaveCount(0, { timeout: 30000 });
+    await expect(sellerDialog.getByRole('log')).toContainText('Ảnh sản phẩm.webp');
+    await expect(sellerDialog.getByRole('log').getByRole('img', { name: 'Ảnh sản phẩm.webp', exact: true })).toBeVisible();
+    const receivedFile = sellerPage.waitForEvent('download');
+    await sellerDialog.getByRole('button', { name: 'Tải huong-dan.txt', exact: true }).click();
+    const downloaded = await receivedFile;
+    expect(downloaded.suggestedFilename()).toBe('huong-dan.txt');
+    expect(await downloaded.failure()).toBeNull();
     await buyerDialog.getByRole('textbox', { name: 'Tin nhắn', exact: true }).fill('Keep my draft after disconnect');
     await page.evaluate(() => {
       for (const socket of (window as any).__chatSockets as WebSocket[]) if (socket.url.endsWith('/api/chat/live')) socket.close();

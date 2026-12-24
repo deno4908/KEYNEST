@@ -22,7 +22,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { Dispatch, SetStateAction, FormEvent, ReactNode } from "react";
+import type { CSSProperties, Dispatch, SetStateAction, FormEvent, ReactNode } from "react";
 import {
   Link,
   Route,
@@ -165,12 +165,14 @@ export function Modal({
   close,
   wide = false,
   className = "",
+  style,
 }: {
   title: ReactNode;
   children: ReactNode;
   close: () => void;
   wide?: boolean;
   className?: string;
+  style?: CSSProperties;
 }) {
   const dialogRef = useRef<HTMLElement>(null);
   const closeRef = useRef(close);
@@ -226,6 +228,7 @@ export function Modal({
       <section
         ref={dialogRef}
         className={`modal ${wide ? "modal-wide" : ""} ${className}`}
+        style={style}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
