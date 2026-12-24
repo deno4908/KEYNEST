@@ -3,6 +3,7 @@ import { AppError } from './security.js';
 // Exact, reviewed business messages only. Do not accept prefixes, substrings,
 // SQL diagnostics, or new P0001 text automatically when migrations change.
 const businessMessages = new Set([
+  'Đã đạt giới hạn cuộc trò chuyện mới trong 24 giờ',
   'Không có quyền gửi tệp trong cuộc trò chuyện',
   'Tệp đính kèm không hợp lệ',
   'Mã gửi tệp đã được sử dụng',

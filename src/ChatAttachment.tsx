@@ -4,11 +4,11 @@ import { apiBlob } from './api';
 import { chatFileSize } from '../shared/chat-attachments.js';
 import type { ChatAttachment as Attachment } from '../shared/chat-attachments.js';
 
-export function ChatAttachment({ itemId, file, onImageLoad }: { itemId: string; file: Attachment; onImageLoad: () => void }) {
+export function ChatAttachment({ itemId, file, onImageLoad, kind = 'order' }: { itemId: string; file: Attachment; onImageLoad: () => void; kind?: 'order' | 'product' }) {
   const [preview, setPreview] = useState(''), [error, setError] = useState('');
   const [downloading, setDownloading] = useState(false), [attempt, setAttempt] = useState(0);
   const root = useRef<HTMLDivElement>(null);
-  const path = `/order-chat/${itemId}/attachments/${file.id}`;
+  const path = `/${kind}-chat/${itemId}/attachments/${file.id}`;
   const image = file.mime === 'image/webp';
   useEffect(() => {
     if (!image) return;
@@ -22,7 +22,8 @@ export function ChatAttachment({ itemId, file, onImageLoad }: { itemId: string; 
         if (!controller.signal.aborted) { url = URL.createObjectURL(blob); setPreview(url); setError(''); }
       } catch (error) { if (!controller.signal.aborted) setError((error as Error).message); }
     };
-    const observer = new IntersectionObserver(entries => { if (entries.some(entry => entry.isIntersecting)) { observer.disconnect(); void load(); } });
+    const observer = new IntersectionObserver(entries => { if (entries.some(entry => entry.isIntersecting)) { observer.disconnect(); void load(); } },
+      { root: root.current?.closest('.order-chat-messages') || null, rootMargin: '240px 0px' });
     if (root.current) observer.observe(root.current);
     return () => { observer.disconnect(); controller.abort(); if (url) URL.revokeObjectURL(url); };
   }, [image, path, attempt]);

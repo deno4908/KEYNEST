@@ -16,6 +16,7 @@ import { testCouponIpDb } from './test-coupon-ip-db.js';
 import { testChatAttachmentsDb } from './test-chat-attachments-db.js';
 import { testSellerDirectRefundsDb } from './test-seller-direct-refunds-db.js';
 import { testOrderChatReceiptsDb } from './test-order-chat-receipts-db.js';
+import { testProductChatDb } from './test-product-chat-db.js';
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 const db = new PGlite({ extensions: { pgcrypto } });
@@ -1475,6 +1476,8 @@ try {
   await db.query('update variants set price=price-1 where id=$1',[sellerVariant]);
   await reviewProduct(sellerProduct.id);
   pass('seller listings require admin approval and changed variants invalidate stale approvals');
+  await testProductChatDb(db, { buyer: user, seller: sid, admin: other, product: sellerProduct.id });
+  pass('prepurchase chat opens without an order, isolates buyers/sellers/admin observers, persists exact receipts and private attachments, deduplicates messages and denies browser RPC access');
   const sellerPayload={items:[{variant_id:sellerVariant,quantity:1}],method:'wallet',coupon:'',customer_note:'Player'};
   await fails('select create_order($1,$2,$3)',[sid,JSON.stringify(sellerPayload),randomUUID()]);
   const saleKey=randomUUID();

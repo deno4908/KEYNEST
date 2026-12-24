@@ -16,9 +16,11 @@ import {
   UserRound,
   Wallet,
   Bell,
+  MessageCircle,
 } from "lucide-react";
 import { Badge, useStore } from "./App";
 import { api, date, money, post } from "./api";
+import { ledgerDescription } from './ledger-display';
 import type { Ledger, Order, User } from "./types";
 import { ChangePassword } from "./ChangePassword";
 import { SecurityDisclosure } from "./SecurityDisclosure";
@@ -177,6 +179,7 @@ export function AccountPage({ logout }: { logout: () => void }) {
             ))}
             <span className="member-nav-label">MUA SẮM</span>
             <Link to="/notifications"><Bell size={18} /> Hộp thông báo <ChevronRight size={14} /></Link>
+            <Link to="/messages"><MessageCircle size={18} /> Tin nhắn với người bán <ChevronRight size={14} /></Link>
             <Link to="/orders">
               <Package size={18} />
               Đơn hàng của tôi
@@ -371,7 +374,7 @@ export function AccountPage({ logout }: { logout: () => void }) {
                                   )}
                                 </span>
                                 <div>
-                                  <strong>{entry.description}</strong>
+                                  <strong>{ledgerDescription(entry.description)}</strong>
                                   <small>{date(entry.created_at)}</small>
                                 </div>
                                 <b

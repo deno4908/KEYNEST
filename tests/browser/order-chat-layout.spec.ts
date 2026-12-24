@@ -6,6 +6,7 @@ import sharp from 'sharp';
 import type { ChatAttachment } from '../../shared/chat-attachments.js';
 
 type Message = { id: string; body: string; role: string; created_at: string; attachments?: ChatAttachment[] };
+type Dispute = { status: string; amount: number; reason: string; resolution?: string };
 const now = new Date().toISOString();
 const history: Message[] = [
   { id: 'one', body: 'Chào shop, mình cần hướng dẫn kích hoạt sản phẩm.', role: 'customer', created_at: '2026-12-20T04:20:00.000Z' },
@@ -13,7 +14,7 @@ const history: Message[] = [
   { id: 'three', body: 'Bạn mở ứng dụng Steam và chọn thêm trò chơi ở góc trái nhé.', role: 'seller', created_at: now },
 ];
 
-async function openChat(page: Page, options: { messages?: Message[]; readOnly?: boolean; seller?: boolean; accessToken?: string } = {}) {
+async function openChat(page: Page, options: { messages?: Message[]; readOnly?: boolean; seller?: boolean; accessToken?: string; dispute?: Dispute; variant?: string } = {}) {
   const health = await page.request.get('/api/health');
   expect((await health.json()).mode).toBe('demo');
   await page.addInitScript(() => localStorage.setItem('kn-academic-notice-dismissed-v1', '1'));
@@ -27,11 +28,11 @@ async function openChat(page: Page, options: { messages?: Message[]; readOnly?: 
     seller_terms_version: SELLER_TERMS_VERSION, seller_terms_accepted_at: now };
   let conversation = {
     name: 'Random Steam Game Code', seller_name: 'Deno12345', order_number: 'KN-C64F81608703', order_status: 'completed',
-    order_total: 149000, refund_amount: 99000, quantity: 1, variant_name: 'Steam · Global', can_request: !options.readOnly,
+    order_total: 149000, refund_amount: 99000, quantity: 1, variant_name: options.variant ?? 'Steam · Global', can_request: !options.readOnly,
     can_message: !options.readOnly, viewer_role: options.readOnly ? 'admin' : options.seller ? 'seller' : 'customer',
     can_seller_refund: Boolean(options.seller && !options.readOnly),
     participants: { customer: { name: 'Minh Anh', avatar_url: '/api/media/chat-buyer.webp' }, seller: { name: 'Deno12345', avatar_url: '/api/media/chat-seller.webp' } },
-    dispute: null as null | { status: string; amount: number; reason: string }, messages: options.messages ?? history,
+    dispute: options.dispute || null as Dispute | null, messages: options.messages ?? history,
   };
   await page.route('**/api/me', route => route.fulfill({ json: profile }));
   await page.route('**/api/auth/refresh', route => route.fulfill({ headers: options.accessToken ? { 'X-Access-Token': options.accessToken } : {}, json: { ok: true } }));
@@ -186,7 +187,9 @@ test('order chat remains usable on mobile, short screens and tablets with long c
         expect(send.y + send.height).toBeLessThanOrEqual(modal.y + modal.height);
         await dialog.getByRole('button', { name: 'Gửi tin nhắn', exact: true }).click({ trial: true });
         expect(await dialog.evaluate(el => el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1)).toBe(true);
-        expect(await dialog.getByRole('log').evaluate(el => el.scrollHeight > el.clientHeight && el.clientHeight > 30)).toBe(true);
+        const reading = await dialog.getByRole('log').evaluate(el => ({ content: el.scrollHeight, height: el.clientHeight }));
+        expect(reading.content).toBeGreaterThan(reading.height);
+        expect(reading.height, `${width}×${height}: message area with order details`).toBeGreaterThan(30);
       };
       await checkBounds();
       if (width < 900) {
@@ -232,6 +235,30 @@ test('chat gives the reading area most of the dialog before opening optional con
       const modal = (await dialog.boundingBox())!, log = (await dialog.getByRole('log').boundingBox())!;
       expect(log.height / modal.height).toBeGreaterThanOrEqual(minimum);
       expect(log.width / modal.width).toBeGreaterThan(.95);
+    } finally { await page.close(); }
+  }
+});
+
+test('completed refunds use a compact disclosure and show duplicate reasons once for both participants', async ({ browser }, info) => {
+  test.setTimeout(90000);
+  for (const seller of [false, true]) for (const width of [390, 1440]) {
+    const page = await browser.newPage({ viewport: { width, height: 844 } });
+    try {
+      const { dialog } = await openChat(page, { seller, variant: 'Random Steam Game Code', dispute: {
+        status: 'refunded', amount: 50000, reason: 'Shop xác nhận hoàn tiền.', resolution: '  Shop xác nhận hoàn tiền.\n',
+      } });
+      const card = dialog.getByRole('region', { name: 'Trạng thái hoàn tiền' });
+      await expect(card.locator('details')).not.toHaveAttribute('open', '');
+      await expect(card.locator('summary')).toContainText('Đã hoàn tiền');
+      await expect(card.locator('summary')).toContainText('50.000');
+      await expect(card.locator('summary')).not.toContainText('Random Steam Game Code · Random Steam Game Code');
+      expect((await card.boundingBox())!.height).toBeLessThan(90);
+      await page.screenshot({ path: info.outputPath(`refund-compact-${seller ? 'seller' : 'buyer'}-${width}.png`) });
+      await card.locator('summary').click();
+      await expect(card.locator('p').filter({ hasText: 'Shop xác nhận hoàn tiền.' })).toHaveCount(1);
+      await expect(card.locator('.order-dispute-content')).toBeVisible();
+      await card.locator('summary').click();
+      await expect(card.locator('.order-dispute-content')).not.toBeVisible();
     } finally { await page.close(); }
   }
 });

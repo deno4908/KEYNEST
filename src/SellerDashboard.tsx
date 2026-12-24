@@ -26,6 +26,9 @@ import { useDataRefresh } from "./useDataRefresh";
 import { useChatLive } from './useChatLive';
 import { SELLER_TERMS_VERSION } from "../shared/seller-terms.js";
 import bankDirectory from "./data/vietnam-banks.json";
+import { ProductMessages } from './ProductMessages';
+import { TicketHistory } from './AdminSupport';
+import { ledgerDescription } from './ledger-display';
 
 const fold = (s: string) =>
   s
@@ -110,7 +113,7 @@ export function Seller({ onboarding = false }: { onboarding?: boolean }) {
     [page, setPage] = useState(1);
   useEffect(() => {
     const target = new URLSearchParams(location.search).get("tab");
-    if (target && ['sales', 'products', 'revenue', 'withdrawals', 'support', 'profile', 'notifications'].includes(target)) {
+    if (target && ['sales', 'products', 'revenue', 'withdrawals', 'support', 'profile', 'notifications', 'messages'].includes(target)) {
       setTab(target);
       setQuery("");
       setFilter("all");
@@ -552,6 +555,7 @@ export function Seller({ onboarding = false }: { onboarding?: boolean }) {
           ["revenue", "Doanh thu"],
           ["withdrawals", "Rút tiền"],
           ["support", "Hỗ trợ & bảo hành"],
+          ["messages", "Tin nhắn trước mua"],
           ["notifications", "Hộp thông báo"],
           ["profile", "Hồ sơ & điều khoản"],
         ].map(([key, label]) => (
@@ -566,6 +570,7 @@ export function Seller({ onboarding = false }: { onboarding?: boolean }) {
         ))}
       </nav>
       {tab === 'notifications' && <NotificationInbox />}
+      {tab === 'messages' && <ProductMessages embedded />}
       {tab === "profile" && (
           <ProfileForm profile={data.profile} fee={data.fee_bps} saved={saved} nameRequest={data.name_request} />
       )}
@@ -834,7 +839,7 @@ export function Seller({ onboarding = false }: { onboarding?: boolean }) {
                 {displayed(data.ledger || []).map((l) => (
                   <tr key={l.id}>
                     <td>{date(l.created_at)}</td>
-                    <td>{l.description}</td>
+                    <td>{ledgerDescription(l.description)}</td>
                     <td>
                       {l.amount > 0 ? "+" : ""}
                       {money(l.amount)}
@@ -1243,22 +1248,7 @@ export function Seller({ onboarding = false }: { onboarding?: boolean }) {
           title={selectedTicket.subject}
           close={() => !busy && setTicketId(null)}
         >
-          <div className="seller-conversation">
-            <p className="seller-preserve">{selectedTicket.message}</p>
-            {selectedTicket.messages?.map((m, i) => (
-              <article key={i}>
-                <strong>
-                  {m.role === "seller"
-                    ? "Người bán"
-                    : m.role === "admin"
-                      ? "KEYNEST"
-                      : "Người mua"}
-                </strong>
-                <p className="seller-preserve">{m.body}</p>
-                {m.created_at && <small>{date(m.created_at)}</small>}
-              </article>
-            ))}
-          </div>
+          <div className="seller-conversation"><TicketHistory ticket={selectedTicket} /></div>
           {selectedTicket.status !== "closed" && (
             <form
               className="form"

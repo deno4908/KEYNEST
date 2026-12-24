@@ -5,6 +5,8 @@ import { AppError, encrypt } from "./security.js";
 import { requireSeller, releaseSellerFunds } from "./seller-accounting.js";
 import { orderChatConversation, conversationInput } from "./seller-conversations.js";
 import { readOrderChatMessages } from './order-chat-receipts.js';
+import { checkChatAttachments } from './chat-attachments.js';
+import { loadTicketAuthors } from './ticket-authors.js';
 import { SELLER_TERMS_VERSION, sellerTerms } from "../shared/seller-terms.js";
 import { createSellerNameRequests } from './seller-name-requests.js';
 
@@ -169,14 +171,16 @@ export function createSellers(store) {
   return {
     fee,
     async support(uid, id = null, body = null) {
-      if (!demo)
-        return store.query(
+      if (!demo) {
+        const result = await store.query(
           store.client.rpc("seller_support", {
             p_actor: uid,
             p_ticket: id,
             p_body: body,
           }),
         );
+        return body === null ? loadTicketAuthors(store, result) : result;
+      }
       const eligible = store.db.tickets.filter(
         (t) =>
           !t.deleted_at &&
@@ -214,7 +218,8 @@ export function createSellers(store) {
         store.save();
         return { ok: true };
       }
-      return eligible.map(
+      const decorated = await loadTicketAuthors(store, eligible);
+      return decorated.map(
         ({
           id,
           subject,
@@ -226,6 +231,7 @@ export function createSellers(store) {
           messages,
           order_id,
           refund_item_id,
+          initial_author,
         }) => ({
           id,
           subject,
@@ -236,6 +242,7 @@ export function createSellers(store) {
           updated_at,
           messages: messages || [],
           refund_item_id,
+          initial_author,
           refund: (() => { const d = store.db.seller_disputes?.find(d=>d.item_id===refund_item_id); return d ? {...d,response_due_at:new Date(Date.parse(d.created_at)+48*3600000).toISOString(),needs_admin:['open','agreed'].includes(d.status)&&Date.parse(d.created_at)+48*3600000<=Date.now()} : null; })(),
           order_number: store.db.orders.find((o) => o.id === order_id)?.number,
         }),
@@ -458,6 +465,7 @@ export function sellersRouter({
   auth,
   admin,
   limiter,
+  operations,
   categoryStore,
   productSchema,
   variantSchema,
@@ -467,8 +475,13 @@ export function sellersRouter({
     sellers = createSellers(store),
     names = createSellerNameRequests(store),
     uuid = z.string().uuid();
-  router.post('/order-chat/:id/read', auth, limiter(60, 60000, 'order-chat-receipts'), async (req, res) =>
-    res.set('Cache-Control', 'private, no-store').json(await readOrderChatMessages(store, req.user.id, uuid.parse(req.params.id), req.body)));
+  router.post('/order-chat/:id/read', auth, limiter(60, 60000, 'order-chat-receipts'), async (req, res) => {
+    const result = await readOrderChatMessages(store, req.user.id, uuid.parse(req.params.id), req.body);
+    let inbox;
+    try { inbox = await operations.notifications(req.user.id, { page: 1, page_size: 8, unread: true, chat_counts: true }); }
+    catch { /* The receipt is committed. The client can retry its inbox separately. */ }
+    res.set('Cache-Control', 'private, no-store').json({ ...result, ...(inbox ? { inbox } : {}) });
+  });
   router.get(
     "/order-chat/:id",
     auth,
@@ -484,6 +497,7 @@ export function sellersRouter({
     limiter(20, 60000, "order-chat-write"),
     async (req, res) => {
       const input = conversationInput.parse(req.body);
+      if (input.action === 'message') await checkChatAttachments(store, req.user.id, uuid.parse(req.params.id), input.attachment_ids);
       res.json(
         await orderChatConversation(
           store,

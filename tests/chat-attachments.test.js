@@ -5,6 +5,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import sharp from 'sharp';
+import QRCode from 'qrcode';
+import { createHash } from 'node:crypto';
 import { prepareChatFile, readChatUpload } from '../server/chat-attachments.js';
 import { SELLER_TERMS_VERSION } from '../shared/seller-terms.js';
 
@@ -141,6 +143,18 @@ test('private order attachments enforce participants, immutable uploads, linking
   assert.equal(photo.status, 200);
   assert.equal(photo.headers.get('content-type'), 'image/webp');
   assert.equal((await sharp(Buffer.from(await photo.arrayBuffer())).metadata()).width, 640);
+  const qr = await QRCode.toBuffer('https://example.test/blocked-qr', { width: 280, margin: 4 });
+  const beforeQr = store.db.order_chat_attachments.length;
+  const blocked = await multipartUpload(`/order-chat/${item}/attachments/${randomUUID()}`, buyerCookie, qr, 'qr.png');
+  assert.equal(blocked.status, 422); assert.equal((await blocked.json()).code, 'CHAT_QR_BLOCKED');
+  assert.equal(store.db.order_chat_attachments.length, beforeQr, 'QR uploads never reserve quota or reach storage');
+  const legacyId = randomUUID(), legacyBytes = await sharp(qr).webp().toBuffer();
+  const legacy = { id: legacyId, item_id: item, author_id: buyer.id, message_id: store.db.seller_chat_messages[0].id,
+    name: 'old-qr.webp', mime: 'image/webp', bytes: legacyBytes.length, sha256: createHash('sha256').update(legacyBytes).digest('hex'), ready: true, created_at: new Date().toISOString() };
+  store.db.order_chat_attachments.push(legacy); writeFileSync(join(directory, 'order-chat-attachments', item, legacyId), legacyBytes);
+  const recalled = await request(`/order-chat/${item}/attachments/${legacyId}?thumbnail=1`, { cookie: sellerCookie });
+  assert.equal(recalled.status, 422); assert.equal(legacy.ready, false, 'a legacy QR is revoked before any image bytes are served');
+  assert.equal(store.db.seller_chat_messages.length, 1, 'recalling one image preserves the message and other files');
   assert.equal((await upload(`/order-chat/${item}/attachments/${randomUUID()}`, buyerCookie, Buffer.alloc(8388609), 'large.txt')).status, 413);
   assert.equal((await multipartUpload(`/order-chat/${item}/attachments/${randomUUID()}`, buyerCookie, Buffer.alloc(8388608, 'a'), 'maximum.txt')).status, 201);
   writeFileSync(join(directory, 'order-chat-attachments', item, id), 'tampered');

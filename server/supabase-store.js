@@ -6,6 +6,7 @@ import { AppError, encrypt, decrypt, digest } from "./security.js";
 import { createMaintenanceBudget } from './read-budget.js';
 import { databaseError } from './database-errors.js';
 import { couponHostIp, couponIpQuery } from './coupon-ip.js';
+import { loadTicketAuthors } from './ticket-authors.js';
 export const makeAuthClient = ({ timeoutMs } = {}) =>
   createClient(config.url, config.anon, {
     ...(timeoutMs ? { global: { fetch: (url, options) => fetch(url, { ...options, signal: AbortSignal.timeout(timeoutMs) }) } } : {}),
@@ -247,14 +248,14 @@ export class SupabaseStore {
     if (!admin) q = q.eq("user_id", uid);
     if (id) q = q.eq("id", id);
     const rows = await (admin && !id ? this.completeQuery(q) : this.query(q));
-    return rows.map((t) => ({
+    return loadTicketAuthors(this, rows.map((t) => ({
       ...t,
       messages: t.messages.sort(
         (a, b) =>
           (a.created_at || "").localeCompare(b.created_at || "") ||
           a.id.localeCompare(b.id),
       ),
-    }));
+    })));
   }
   async deleteTicket(id) {
     await this.query(this.client.from('tickets').update({ deleted_at: new Date().toISOString(), status: 'closed' }).eq('id', id));

@@ -67,7 +67,7 @@ export function useChatLive<T>(topic: string | null, owner: string | undefined,
                 if (message.type === 'error') request.reject(new Error(message.error));
                 else {
                   request.resolve();
-                  publishDataChange(topic.startsWith('order:') ? `/order-chat/${topic.slice(6)}` : topic === 'tickets' ? '/tickets' : '/seller/support/');
+                  publishDataChange(topic.startsWith('order:') ? `/order-chat/${topic.slice(6)}` : topic.startsWith('product:') ? `/product-chat/${topic.slice(8)}` : topic === 'tickets' ? '/tickets' : '/seller/support/');
                 }
               } else if (message.type === 'error') latest.current.report(message.error);
             }

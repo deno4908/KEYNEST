@@ -5,6 +5,7 @@ import { AppError, digest } from "./security.js";
 import { demoPasswordPolicy } from './password-expiry.js';
 import { enrichNotice, filterNoticeQuery, noticeCategory, notificationGroups } from './notification-feed.js';
 import { orderChatUnreadCounts } from './order-chat-receipts.js';
+import { productChatUnreadCounts } from './product-chat.js';
 
 const paging = z.object({
   page: z.coerce.number().int().min(1).max(10000).default(1),
@@ -512,7 +513,11 @@ export function createOperations(store) {
     async notifications(uid, f) {
       this.syncDemoNotifications(uid);
       const snapshot_at = now();
-      const chatCounts = f.chat_counts ? { order_chat_unread: await orderChatUnreadCounts(store, uid) } : {};
+      const loadChatCounts = async () => {
+        if (!f.chat_counts) return {};
+        const [order_chat_unread, product_chat_unread] = await Promise.all([orderChatUnreadCounts(store, uid), productChatUnreadCounts(store, uid)]);
+        return { order_chat_unread, product_chat_unread };
+      };
       if (demo) {
         const all = rows("notifications").filter((n) => n.user_id === uid);
         return {
@@ -530,8 +535,8 @@ export function createOperations(store) {
           ),
           unread_count: all.filter((n) => !n.read_at).length,
           snapshot_at,
-          ...chatCounts,
-          unread_chat_count: all.filter((n) => !n.read_at && n.id.startsWith('seller-chat:')).length,
+          ...await loadChatCounts(),
+          unread_chat_count: all.filter((n) => !n.read_at && /^(seller|product)-chat:/.test(n.id)).length,
           unread_order_count: all.filter((n) => !n.read_at && (n.id.startsWith('seller-chat:') || n.id.startsWith('seller-refund:'))).length,
         };
       }
@@ -543,7 +548,7 @@ export function createOperations(store) {
       if (f.read) q = q.not("read_at", "is", null);
       q = filterNoticeQuery(q, f.category);
       if (f.q) q = q.ilike('title', `%${f.q.replace(/[\\%_]/g, '\\$&')}%`);
-      const [result, unread, unreadChat, unreadOrder, newest] = await Promise.all([
+      const [result, unread, unreadChat, unreadOrder, newest, chatCounts] = await Promise.all([
         q
           .order("created_at", { ascending: false })
           .order("id")
@@ -555,7 +560,7 @@ export function createOperations(store) {
           .is("read_at", null),
         store.client.from("notifications")
           .select("id", { count: "exact", head: true })
-          .eq("user_id", uid).is("read_at", null).like("id", "seller-chat:%"),
+          .eq("user_id", uid).is("read_at", null).or("id.like.seller-chat:%,id.like.product-chat:%"),
         store.client.from("notifications")
           .select("id", { count: "exact", head: true })
           .eq("user_id", uid).is("read_at", null).or("id.like.seller-chat:%,id.like.seller-refund:%"),
@@ -564,6 +569,7 @@ export function createOperations(store) {
         // from a successful mark-all-read request.
         store.client.from("notifications").select("created_at")
           .eq("user_id", uid).order("created_at", { ascending: false }).limit(1),
+        loadChatCounts(),
       ]);
       if (result.error || unread.error || unreadChat.error || unreadOrder.error || newest.error)
         throw new AppError("Không thể tải thông báo.", 503);
@@ -619,6 +625,10 @@ export function createOperations(store) {
 
 export function operationsRouter({ operations: ops, auth, admin, limiter, publicRead = (key, load) => load() }) {
   const router = Router();
+  const inboxAfterReceipt = async uid => {
+    try { return await ops.notifications(uid, { page: 1, page_size: 8, unread: true, chat_counts: true }); }
+    catch { return undefined; } // The receipt remains committed if its preview is unavailable.
+  };
   router.get("/announcements", async (req, res) =>
     res.json(await publicRead('announcements', () => ops.announcements())),
   );
@@ -666,12 +676,12 @@ export function operationsRouter({ operations: ops, auth, admin, limiter, public
       .refine((v) => !v.before || !!v.all)
       .parse(req.body);
     await ops.readNotification(req.user.id, id, before);
-    res.json({ success: true });
+    res.set('Cache-Control', 'private, no-store').json({ success: true, inbox: await inboxAfterReceipt(req.user.id) });
   });
   router.post('/notifications/unread', auth, limiter(60), async (req, res) => {
     const { id } = z.object({ id: z.string().min(1).max(150) }).strict().parse(req.body);
     await ops.unreadNotification(req.user.id, id);
-    res.json({ success: true });
+    res.set('Cache-Control', 'private, no-store').json({ success: true, inbox: await inboxAfterReceipt(req.user.id) });
   });
   router.use("/admin", auth, admin);
   router.delete("/admin/announcements/:id", async (req, res) => {

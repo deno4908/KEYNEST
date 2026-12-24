@@ -5,7 +5,8 @@ import { createStudioGate } from './studio-gate.js';
 import express from "express";
 import { createServer as createHttpServer } from 'node:http';
 import { createChatLive } from './chat-live.js';
-import { chatAttachmentsRouter } from './chat-attachments.js';
+import { productChatRouter, productConversation, productMessageInput } from './product-chat.js';
+import { chatAttachmentsRouter, checkChatAttachments } from './chat-attachments.js';
 import { sellerConversation, orderChatConversation, conversationInput } from './seller-conversations.js';
 import helmet from "helmet";
 import cookieParser from "cookie-parser";
@@ -91,6 +92,9 @@ if (config.mode === 'supabase') {
   const names = await store.client.from('seller_name_requests').select('id,requested_name,status').limit(0)
     .abortSignal(AbortSignal.timeout(10000));
   if (names.error) throw new Error('Áp dụng migration 057_seller_name_approval.sql trước khi triển khai phiên bản này.');
+  const productChats = await store.client.from('product_chats').select('id').limit(0).abortSignal(AbortSignal.timeout(10000));
+  const attachmentParents = await store.client.from('order_chat_attachments').select('product_message_id').limit(0).abortSignal(AbortSignal.timeout(10000));
+  if (productChats.error || attachmentParents.error) throw new Error('Áp dụng migration 075_product_chat.sql trước khi triển khai phiên bản này.');
   const protection = await store.client.from('login_attempts').select('email_hash,otp_required,otp_blocked_until').limit(0)
     .abortSignal(AbortSignal.timeout(10000));
   if (protection.error) throw new Error('Áp dụng bước 058_login_protection trong supabase/database.sql trước khi triển khai.');
@@ -326,6 +330,7 @@ export const chatLive = createChatLive({
     void auth(request, response, error => error ? reject(error) : resolveUser(request.user));
   }),
   async load(topic, user) {
+    if (topic.startsWith('product:')) return productConversation(store, user.id, topic.slice(8));
     if (topic.startsWith('order:')) return orderChatConversation(store, user.id, topic.slice(6));
     if (topic === 'seller-support') {
       if (user.role !== 'seller') throw new AppError('Cần quyền người bán.', 403);
@@ -335,10 +340,16 @@ export const chatLive = createChatLive({
     return store.tickets(user.id);
   },
   async command(topic, user, value) {
+    if (topic.startsWith('product:')) {
+      const input = productMessageInput.parse(value);
+      await checkChatAttachments(store, user.id, topic.slice(8), input.attachment_ids, 'product');
+      await productConversation(store, user.id, topic.slice(8), input); return;
+    }
     if (topic.startsWith('order:')) {
       const input = conversationInput.parse(value);
       if (['agree', 'refund', 'seller_refund'].includes(input.action))
         throw new AppError('Xác nhận hoàn tiền qua giao diện giao dịch để xác minh lại danh tính.', 403);
+      if (input.action === 'message') await checkChatAttachments(store, user.id, topic.slice(6), input.attachment_ids);
       await sellerConversation(store, user.id, topic.slice(6), input.action, input.body, input.request_id, input.attachment_ids);
       return;
     }
@@ -379,6 +390,8 @@ app.use('/api', (req, res, next) => {
 });
 app.use('/api', passwordTransport.middleware.bind(passwordTransport));
 app.use('/api', chatAttachmentsRouter({ store, mode: config.mode, auth, limiter }));
+app.use('/api', chatAttachmentsRouter({ store, mode: config.mode, auth, limiter, kind: 'product' }));
+app.use('/api', productChatRouter({ store, auth, limiter, operations }));
 app.use('/api', inventoryViewRouter({ store, auth, limiter }));
 app.use("/api/auth/mfa", mfaRouter({ config, auth, limiter, setAuth }));
 app.use('/api', categoriesRouter({ categories: categoryStore, auth, admin, limiter, store, publicRead }));
@@ -490,7 +503,7 @@ const variantSchema = z
   .strict().refine(v => !v.is_preorder || (v.delivery === 'manual' && !!v.expected_delivery),
     'Đặt trước cần giao thủ công và ngày giao dự kiến.')
   .refine(v => !v.unlimited || (v.delivery === 'key' && !v.is_preorder && (!!v.id || !!v.shared_key)), 'Gói vô hạn cần giao mã và một key dùng chung.');
-app.use('/api', sellersRouter({ store, auth, admin, limiter, categoryStore, productSchema, variantSchema, secretsSchema }));
+app.use('/api', sellersRouter({ store, auth, admin, limiter, operations, categoryStore, productSchema, variantSchema, secretsSchema }));
 async function paymentInfo(p) {
   if (!p) return null;
   const route = await paymentRouting.prepare(p);

@@ -7,12 +7,50 @@ import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { AppError } from './security.js';
 import { sellerConversation } from './seller-conversations.js';
+import { productConversation } from './product-chat.js';
+import { rejectChatQr, isChatQrChecked } from './chat-qr.js';
 import { CHAT_FILE_LIMIT, CHAT_FILE_TYPES, chatFileExtension } from '../shared/chat-attachments.js';
 
 const bucket = 'order-chat-attachments';
 const publicFile = ({ id, name, mime, bytes, width, height }) => ({ id, name, mime, bytes, width, height });
-const objectPath = file => `${file.item_id}/${file.id}`;
+const objectPath = file => `${file.item_id || file.product_chat_id}/${file.id}`;
 const unavailable = () => new AppError('Tệp đính kèm chưa sẵn sàng trên máy chủ. Vui lòng liên hệ hỗ trợ.', 503);
+
+async function chatFileBytes(store, file) {
+  let bytes;
+  if (store.db) {
+    try { bytes = await readFile(join(dirname(store.path), bucket, objectPath(file))); }
+    catch { throw new AppError('Không tìm thấy tệp đính kèm.', 404); }
+  } else {
+    const { data, error } = await store.client.storage.from(bucket).download(objectPath(file));
+    if (error || !data || data.size > CHAT_FILE_LIMIT) throw unavailable();
+    bytes = Buffer.from(await data.arrayBuffer());
+  }
+  if (bytes.length !== file.bytes || createHash('sha256').update(bytes).digest('hex') !== file.sha256) throw unavailable();
+  return bytes;
+}
+async function checkStoredImage(store, file, bytes) {
+  if (file.mime !== 'image/webp' || isChatQrChecked(file.sha256)) return;
+  try { await rejectChatQr(bytes || await chatFileBytes(store, file)); }
+  catch (error) {
+    if (error.code === 'CHAT_QR_BLOCKED') {
+      // Revoke legacy uploads too, retaining private evidence rather than
+      // deleting a message or any other attachments in that message.
+      if (store.db) { file.ready = false; store.save(); }
+      else await store.query(store.client.from('order_chat_attachments').update({ ready: false }).eq('id', file.id).eq('sha256', file.sha256));
+    }
+    throw error;
+  }
+}
+export async function checkChatAttachments(store, actor, parentId, ids, kind = 'order') {
+  if (!ids.length) return;
+  await (kind === 'product' ? productConversation(store, actor, parentId) : sellerConversation(store, actor, parentId));
+  const parent = kind === 'product' ? 'product_chat_id' : 'item_id';
+  const files = store.db ? (store.db.order_chat_attachments || []).filter(file => ids.includes(file.id) && file[parent] === parentId && file.author_id === actor && file.ready)
+    : await store.query(store.client.from('order_chat_attachments').select('*').in('id', ids).eq(parent, parentId).eq('author_id', actor).eq('ready', true));
+  if (files.length !== ids.length) throw new AppError('Tệp chưa sẵn sàng, đã dùng hoặc không thuộc cuộc trò chuyện.', 409);
+  for (const file of files) await checkStoredImage(store, file);
+}
 
 // Bound the entire envelope as well as its single file. Authorization runs
 // before buffering, and malformed/extra parts never reach storage or quota RPCs.
@@ -65,6 +103,7 @@ export async function prepareChatFile(input, encodedName) {
       bytes = result.data; width = result.info.width; height = result.info.height;
       name = name.replace(/\.[^.]+$/, '.webp'); contentType = 'image/webp';
     } catch { throw new AppError('Ảnh bị lỗi, là ảnh động hoặc vượt quá 24 megapixel. Hãy chọn ảnh tĩnh JPG, PNG hoặc WebP khác.'); }
+    await rejectChatQr(bytes);
   } else if (mime === 'application/pdf') {
     if (input.subarray(0, 5).toString('ascii') !== '%PDF-') throw new AppError('Nội dung tệp PDF không hợp lệ.');
   } else if (['txt', 'csv'].includes(extension)) {
@@ -78,8 +117,10 @@ export async function prepareChatFile(input, encodedName) {
     sha256: createHash('sha256').update(bytes).digest('hex') } };
 }
 
-export function chatAttachmentsRouter({ store, mode, auth, limiter }) {
+export function chatAttachmentsRouter({ store, mode, auth, limiter, kind = 'order' }) {
   const router = express.Router();
+  const parent = kind === 'product' ? 'product_chat_id' : 'item_id';
+  const linked = kind === 'product' ? 'product_message_id' : 'message_id';
   const directory = mode === 'demo' ? join(dirname(store.path), bucket) : null;
   const query = async work => {
     const result = await work;
@@ -87,22 +128,22 @@ export function chatAttachmentsRouter({ store, mode, auth, limiter }) {
     return store.query(Promise.resolve(result));
   };
   const authorize = async (actor, item, write = false) => {
-    const conversation = await sellerConversation(store, actor, item);
+    const conversation = await (kind === 'product' ? productConversation(store, actor, item) : sellerConversation(store, actor, item));
     if (write && !conversation.can_message) throw new AppError('Không có quyền gửi tệp trong cuộc trò chuyện.', 403);
   };
   const reserve = async (actor, item, id, metadata) => {
-    if (!store.db) return query(store.client.rpc('reserve_order_chat_attachment', { p_actor: actor, p_item: item, p_id: id, p_meta: metadata }));
+    if (!store.db) return query(store.client.rpc(kind === 'product' ? 'reserve_product_chat_attachment' : 'reserve_order_chat_attachment', { p_actor: actor, p_item: item, p_id: id, p_meta: metadata }));
     const files = store.db.order_chat_attachments ||= [];
     const old = files.find(file => file.id === id);
     if (old) {
-      if (old.author_id !== actor || old.item_id !== item || ['sha256', 'name', 'mime', 'bytes'].some(key => old[key] !== metadata[key]) || (!old.message_id && Date.parse(old.created_at) <= Date.now() - 86400000))
+      if (old.author_id !== actor || old[parent] !== item || ['sha256', 'name', 'mime', 'bytes'].some(key => old[key] !== metadata[key]) || (!old[linked] && Date.parse(old.created_at) <= Date.now() - 86400000))
         throw new AppError('Mã gửi tệp đã được sử dụng.', 409);
       return old;
     }
     const recent = files.filter(file => file.author_id === actor && Date.parse(file.created_at) > Date.now() - 86400000);
     if (recent.length >= 40 || recent.reduce((sum, file) => sum + file.bytes, 0) + metadata.bytes > 104857600)
       throw new AppError('Đã đạt giới hạn gửi tệp trong 24 giờ. Vui lòng thử lại sau.', 429);
-    const file = { ...metadata, id, author_id: actor, item_id: item, message_id: null, ready: false, created_at: new Date().toISOString() };
+    const file = { ...metadata, id, author_id: actor, [parent]: item, message_id: null, product_message_id: null, ready: false, created_at: new Date().toISOString() };
     files.push(file); store.save(); return file;
   };
   const removeBytes = async file => {
@@ -110,19 +151,19 @@ export function chatAttachmentsRouter({ store, mode, auth, limiter }) {
     else { const { error } = await store.client.storage.from(bucket).remove([objectPath(file)]); if (error) throw unavailable(); }
   };
   const removeRow = async file => {
-    if (store.db) { store.db.order_chat_attachments = store.db.order_chat_attachments.filter(row => row.id !== file.id || row.message_id); store.save(); }
-    else await query(store.client.from('order_chat_attachments').delete().eq('id', file.id).is('message_id', null));
+    if (store.db) { store.db.order_chat_attachments = store.db.order_chat_attachments.filter(row => row.id !== file.id || row.message_id || row.product_message_id); store.save(); }
+    else await query(store.client.from('order_chat_attachments').delete().eq('id', file.id).is('message_id', null).is('product_message_id', null));
   };
   const prune = async () => {
     const before = new Date(Date.now() - 86400000).toISOString();
-    const files = store.db ? (store.db.order_chat_attachments || []).filter(file => !file.message_id && file.created_at < before).slice(0, 20)
-      : await query(store.client.from('order_chat_attachments').select('*').is('message_id', null).lt('created_at', before).limit(20));
+    const files = store.db ? (store.db.order_chat_attachments || []).filter(file => !file.message_id && !file.product_message_id && file.created_at < before).slice(0, 20)
+      : await query(store.client.from('order_chat_attachments').select('*').is('message_id', null).is('product_message_id', null).lt('created_at', before).limit(20));
     for (const file of files) {
       // Claim before deleting bytes: a message may have linked this file after
       // the initial scan. The UPDATE waits for that transaction and rechecks
       // message_id so cleanup cannot remove a newly attached file.
-      const claimed = store.db ? store.db.order_chat_attachments.find(row => row.id === file.id && !row.message_id && row.created_at < before)
-        : await query(store.client.from('order_chat_attachments').update({ ready: false }).eq('id', file.id).is('message_id', null).lt('created_at', before).select('*').maybeSingle());
+      const claimed = store.db ? store.db.order_chat_attachments.find(row => row.id === file.id && !row.message_id && !row.product_message_id && row.created_at < before)
+        : await query(store.client.from('order_chat_attachments').update({ ready: false }).eq('id', file.id).is('message_id', null).is('product_message_id', null).lt('created_at', before).select('*').maybeSingle());
       if (!claimed) continue;
       if (store.db) { claimed.ready = false; store.save(); }
       await removeBytes(claimed); await removeRow(claimed);
@@ -130,13 +171,13 @@ export function chatAttachmentsRouter({ store, mode, auth, limiter }) {
   };
   const find = async (actor, item, id) => {
     await authorize(actor, item);
-    const file = store.db ? store.db.order_chat_attachments?.find(row => row.id === id && row.item_id === item)
-      : await query(store.client.from('order_chat_attachments').select('*').eq('id', id).eq('item_id', item).maybeSingle());
-    if (!file || (!file.message_id && (file.author_id !== actor || Date.parse(file.created_at) <= Date.now() - 86400000))) throw new AppError('Không tìm thấy tệp đính kèm.', 404);
+    const file = store.db ? store.db.order_chat_attachments?.find(row => row.id === id && row[parent] === item)
+      : await query(store.client.from('order_chat_attachments').select('*').eq('id', id).eq(parent, item).maybeSingle());
+    if (!file || (!file[linked] && (file.author_id !== actor || Date.parse(file.created_at) <= Date.now() - 86400000))) throw new AppError('Không tìm thấy tệp đính kèm.', 404);
     return file;
   };
   const ids = (req, res, next) => { req.chatItem = z.uuid().parse(req.params.item); req.chatFile = z.uuid().parse(req.params.file); next(); };
-  const path = '/order-chat/:item/attachments/:file';
+  const path = `/${kind}-chat/:item/attachments/:file`;
   router.post(path, auth, ids, limiter(12, 60000, 'chat-file-upload'),
     async (req, res, next) => { await authorize(req.user.id, req.chatItem, true); next(); },
     express.raw({ type: ['application/octet-stream', 'multipart/form-data'], limit: CHAT_FILE_LIMIT + 16384, inflate: false }), async (req, res) => {
@@ -163,14 +204,8 @@ export function chatAttachmentsRouter({ store, mode, auth, limiter }) {
   router.get(path, auth, ids, limiter(90, 60000, 'chat-file-read'), async (req, res) => {
     const file = await find(req.user.id, req.chatItem, req.chatFile);
     if (!file.ready) throw new AppError('Tệp chưa tải lên xong.', 409);
-    let bytes;
-    if (directory) { try { bytes = await readFile(join(directory, objectPath(file))); } catch { throw new AppError('Không tìm thấy tệp đính kèm.', 404); } }
-    else {
-      const { data, error } = await store.client.storage.from(bucket).download(objectPath(file));
-      if (error || !data || data.size > CHAT_FILE_LIMIT) throw new AppError('Không thể tải tệp đính kèm. Vui lòng thử lại.', 503);
-      bytes = Buffer.from(await data.arrayBuffer());
-    }
-    if (bytes.length !== file.bytes || createHash('sha256').update(bytes).digest('hex') !== file.sha256) throw new AppError('Tệp đính kèm không còn toàn vẹn. Vui lòng liên hệ hỗ trợ.', 503);
+    let bytes = await chatFileBytes(store, file);
+    await checkStoredImage(store, file, bytes);
     const image = file.mime === 'image/webp';
     if (image && req.query.thumbnail === '1') bytes = await sharp(bytes).resize({ width: 640, height: 480, fit: 'inside', withoutEnlargement: true }).webp({ quality: 80 }).toBuffer();
     res.set({ 'Content-Type': image ? 'image/webp' : 'application/octet-stream',

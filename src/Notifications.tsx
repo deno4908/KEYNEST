@@ -44,6 +44,7 @@ type Inbox = {
   unread_count: number;
   snapshot_at?: string;
   order_chat_unread?: Record<string, number> | null;
+  product_chat_unread?: Record<string, number> | null;
 };
 const categories = [
   ["all", "Tất cả loại"],
@@ -68,6 +69,7 @@ type NotificationState = {
   version: number;
   refresh: () => Promise<void>;
   read: (id?: string, unread?: boolean, before?: string) => Promise<void>;
+  readChat: (item: string, ids: string[], signal: AbortSignal, kind?: 'order' | 'product') => Promise<void>;
 };
 const NotificationContext = createContext<NotificationState | null>(null);
 function useNotifications() {
@@ -76,11 +78,13 @@ function useNotifications() {
   return state;
 }
 
-export function useOrderChatUnread(itemId: string) {
+export function useOrderChatUnread(itemId: string, kind: 'order' | 'product' = 'order') {
   const state = useNotifications();
-  const count = state.data?.order_chat_unread?.[itemId];
+  const count = (kind === 'product' ? state.data?.product_chat_unread : state.data?.order_chat_unread)?.[itemId];
   return typeof count === 'number' && Number.isSafeInteger(count) && count > 0 ? count : 0;
 }
+
+export function useReadChatMessages() { return useNotifications().readChat; }
 
 // Keep the route tree mounted across login/logout. Reset the inbox before paint
 // and fence old requests instead of keying the provider (and all its children).
@@ -161,6 +165,7 @@ export function NotificationProvider({
     [
       "/notifications/",
       "/order-chat/",
+      "/product-chat",
       "/admin/",
       "/seller/",
       "/tickets",
@@ -171,18 +176,38 @@ export function NotificationProvider({
   const read = async (id?: string, unread = false, before?: string) => {
     const epoch = generation.current;
     const snapshot = before || latestData.current?.snapshot_at;
-    await post(
+    const result = await post<{ inbox?: Inbox }>(
       `/notifications/${unread ? "unread" : "read"}`,
       id ? { id } : { all: true, ...(snapshot ? { before: snapshot } : {}) },
     );
     if (epoch !== generation.current) return;
     setVersion((v) => v + 1);
+    if (result.inbox) {
+      current.current?.controller.abort(); current.current = null;
+      latestData.current = result.inbox;
+      setData(result.inbox); setError(''); setLoading(false);
+      return;
+    }
     // Queue a fresh read even when a pre-mutation request is still in flight.
     await refresh();
   };
+  const readChat = useCallback(async (item: string, ids: string[], signal: AbortSignal, kind: 'order' | 'product' = 'order') => {
+    const epoch = generation.current;
+    const result = await api<{ ok: boolean; inbox?: Inbox }>(`/${kind}-chat/${item}/read`, {
+      method: 'POST', body: JSON.stringify({ message_ids: ids }), signal,
+    });
+    if (epoch !== generation.current || signal.aborted) return;
+    if (result.inbox) {
+      // A pre-receipt poll must not restore the old badge after this committed snapshot.
+      current.current?.controller.abort();
+      current.current = null;
+      latestData.current = result.inbox;
+      setData(result.inbox); setError(''); setLoading(false);
+    } else void refresh();
+  }, [refresh]);
   return (
     <NotificationContext.Provider
-      value={{ data, error, loading, version, refresh, read }}
+      value={{ data, error, loading, version, refresh, read, readChat }}
     >
       {children}
     </NotificationContext.Provider>
@@ -226,7 +251,9 @@ function NoticeCard({
       <div className="inbox-item-content">
         <div className="inbox-item-heading">
           <h4>
-            <Link to={safeHref}>{notice.title}</Link>
+            <Link to={safeHref} onClick={() => {
+              if (!notice.read_at) void read(notice.id).catch(error => setError((error as Error).message));
+            }}>{notice.title}</Link>
           </h4>
           {!compact && !notice.read_at && (
             <span className="inbox-unread-label">Chưa đọc</span>

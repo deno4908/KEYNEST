@@ -6,6 +6,7 @@ import { AppError } from './security.js';
 export const chatTopic = z.union([
   z.literal('seller-support'), z.literal('tickets'),
   z.string().regex(/^order:[0-9a-f-]{36}$/).refine(value => z.uuid().safeParse(value.slice(6)).success),
+  z.string().regex(/^product:[0-9a-f-]{36}$/).refine(value => z.uuid().safeParse(value.slice(8)).success),
 ]);
 const frame = z.object({ id: z.uuid(), input: z.unknown() }).strict();
 
@@ -71,7 +72,7 @@ export function createChatLive({ origin, authorize, load, command, checkUpgrade 
       if (client === except) continue;
       // Support lists are always loaded for their own verified user; never send
       // another participant's response (viewer permissions differ).
-      if (!topic || client.topic === topic || (topic === 'support' && !client.topic.startsWith('order:'))) refresh(client);
+      if (!topic || client.topic === topic || (topic === 'support' && ['tickets','seller-support'].includes(client.topic))) refresh(client);
     }
   };
   wss.on('connection', (ws, request, ticket, upgradeUser) => {
@@ -95,11 +96,11 @@ export function createChatLive({ origin, authorize, load, command, checkUpgrade 
       }
       enqueue(client, async () => {
         spend(client.uid, 'writes', writeLimit, 60000);
-        if (!client.topic.startsWith('order:')) spend(client.uid, 'support-writes', 15, 900000);
+        if (['tickets','seller-support'].includes(client.topic)) spend(client.uid, 'support-writes', 15, 900000);
         const user = await userFor(client);
         await command(client.topic, user, message.input);
         // Notify peers even if the sender's subsequent snapshot read fails.
-        invalidate(client.topic.startsWith('order:') ? client.topic : 'support', client);
+        invalidate(/^(order|product):/.test(client.topic) ? client.topic : 'support', client);
         if (client.topic.startsWith('order:')) invalidate('support');
         // Persist before acknowledgement. A disconnect never triggers an automatic resend.
         send(client, { type: 'snapshot', data: await load(client.topic, user) });

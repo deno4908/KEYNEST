@@ -134,12 +134,14 @@ export type Ticket = {
   refund_item_id?: string;
   priority?: "low" | "normal" | "high";
   updated_at?: string;
+  initial_author?: { name: string; avatar_url?: string | null; role: string } | null;
   messages?: {
     id: string;
     author_id?: string;
     role: "admin" | "customer" | "seller";
     body: string;
     created_at: string | null;
+    author?: { name: string; avatar_url?: string | null; role: string } | null;
   }[];
   status: string;
   created_at: string;

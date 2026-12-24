@@ -7,6 +7,7 @@ import { calculateCoupon, couponStats } from "./coupons.js";
 import { assertDemoCouponIp } from './coupon-ip.js';
 import { defaultBanners, subcategories } from "../shared/storefront.js";
 import { writeDemoSnapshot } from "./demo-persistence.js";
+import { decorateTicketAuthors } from './ticket-authors.js';
 import { syncAdminNotifications } from './admin-notifications.js';
 import { searchCatalog } from "./catalog.js";
 import { sellerPublic, snapshotSeller, settleSellerRevenue, releaseSellerFunds } from './seller-accounting.js';
@@ -481,7 +482,7 @@ export class DemoStore {
     return this.db.ledger.filter((l) => l.user_id === uid);
   }
   tickets(uid, admin = false, id) {
-    return this.db.tickets
+    return decorateTicketAuthors(this.db.tickets
       .filter((t) => !t.deleted_at && (admin || t.user_id === uid) && (!id || t.id === id))
       .map((t) => ({
         ...t,
@@ -497,7 +498,7 @@ export class DemoStore {
                 },
               ]
             : []),
-      }));
+      })), this.db.users, this.db.seller_disputes || []);
   }
   deleteTicket(id) {
     const ticket = this.db.tickets.find(t => t.id === id);

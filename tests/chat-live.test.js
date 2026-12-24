@@ -124,6 +124,28 @@ test('real HTTP authentication and bidirectional order/support WebSocket deliver
     socket.terminate();
   });
   const first = { action: 'message', body: 'Buyer to seller over WebSocket', request_id: randomUUID() };
+  await t.test('prepurchase HTTP opening and real socket rooms isolate buyers and return immediate receipt counters', async () => {
+    const product = { id: randomUUID(), seller_id: seller.id, active: true, review_status: 'approved', name: 'Before purchase', slug: 'before-purchase' };
+    store.db.products.push(product); store.save();
+    const ordersBefore = store.db.orders.length;
+    const opened = await request('/product-chat', { product_id: product.id }, buyerSession.cookie);
+    assert.equal(opened.status, 200);
+    const chat = opened.data.id;
+    assert.equal((await request('/product-chat', { product_id: product.id, seller_id: outsider.id }, buyerSession.cookie)).status, 400);
+    assert.equal((await issue(`product:${chat}`, outsiderSession.cookie)).status, 403);
+    const customer = await connect(`product:${chat}`, buyerSession.cookie), merchant = await connect(`product:${chat}`, sellerSession.cookie);
+    const input = { action: 'message', body: 'Question without checkout', request_id: randomUUID() };
+    assert.equal((await customer.send(input)).type, 'result');
+    await merchant.wait(message => message.type === 'snapshot' && message.data.messages.some(row => row.body === input.body));
+    const mid = store.db.product_chat_messages.find(row => row.request_id === input.request_id).id;
+    assert.equal((await request('/notifications?chat_counts=1', undefined, sellerSession.cookie)).data.product_chat_unread[chat], 1);
+    assert.equal((await request(`/product-chat/${chat}/read`, { message_ids: [mid] }, outsiderSession.cookie)).status, 403);
+    const receipt = await request(`/product-chat/${chat}/read`, { message_ids: [mid] }, sellerSession.cookie);
+    assert.equal(receipt.status, 200); assert.equal(receipt.data.inbox.product_chat_unread[chat], undefined);
+    assert.equal(receipt.data.inbox.unread_count >= 0, true);
+    assert.equal(store.db.orders.length, ordersBefore);
+    customer.ws.terminate(); merchant.ws.terminate();
+  });
   await t.test('messages persist, reach both peers with their own permissions and stay in their room', async () => {
     assert.equal((await buyerStream.send(first)).type, 'result');
     const received = await sellerStream.wait(message => message.type === 'snapshot' && message.data.messages.some(row => row.body === first.body));

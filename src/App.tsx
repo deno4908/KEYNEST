@@ -95,6 +95,8 @@ import { Avatar } from "./Avatar";
 import { CustomerTicketCard } from "./AdminSupport";
 import { ProductFeedback, RatingLine } from "./ProductFeedback";
 import { productImages } from "../shared/product-images.js";
+import { ProductChatStart } from './ProductMessages';
+import { ledgerDescription } from './ledger-display';
 
 const Admin = lazy(() => import('./Admin').then(module => ({ default: module.Admin })));
 const Seller = lazy(() => import('./SellerDashboard').then(module => ({ default: module.Seller })));
@@ -103,6 +105,7 @@ const OrdersPage = lazy(() => import('./Orders').then(module => ({ default: modu
 const OrderDetailPage = lazy(() => import('./Orders').then(module => ({ default: module.OrderDetailPage })));
 const AdminVerification = lazy(() => import('./AdminVerification').then(module => ({ default: module.AdminVerification })));
 const StudioAccess = lazy(() => import('./StudioAccess').then(module => ({ default: module.StudioAccess })));
+const ProductMessages = lazy(() => import('./ProductMessages').then(module => ({ default: module.ProductMessages })));
 
 type Context = {
   products: Product[];
@@ -654,6 +657,7 @@ export function App() {
               />
               <Route path="/support" element={<SupportPage />} />
               <Route path="/notifications" element={<Protected><NotificationsPage /></Protected>} />
+              <Route path="/messages" element={<Protected><ProductMessages /></Protected>} />
               <Route path="/reset-password" element={<ResetPassword />} />
               <Route path="/two-factor" element={<TwoFactor challenge />} />
               <Route
@@ -1037,6 +1041,7 @@ function ProductPage() {
                 <Link to="/support">Hỗ trợ <ArrowUpRight size={14} aria-hidden="true" /></Link>
               </div>
               <p>Người bán chịu trách nhiệm về thông tin, chất lượng, giao hàng và bảo hành sản phẩm này. Khi có vấn đề, hãy gửi yêu cầu tại Trung tâm hỗ trợ KEYNEST để được kiểm tra.</p>
+              <ProductChatStart productId={p.id} sellerId={p.seller.id} />
             </section>
           )}
         </div>
@@ -1912,7 +1917,7 @@ function WalletPage() {
                       {l.amount > 0 ? <ArrowDownLeft /> : <ArrowUpRight />}
                     </span>
                     <span>
-                      <strong>{l.description}</strong>
+                      <strong>{ledgerDescription(l.description)}</strong>
                       <small>{date(l.created_at)}</small>
                     </span>
                     <strong className={l.amount > 0 ? "positive" : ""}>

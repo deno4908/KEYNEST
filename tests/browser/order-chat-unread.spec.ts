@@ -20,6 +20,8 @@ async function fixture(page: Page, role: 'customer' | 'seller', initialCount = 3
   let countOverride: number | undefined, race = false, failReceipt = false, socket: WebSocketRoute | undefined;
   const receipts: string[][] = [], feedRequests: string[] = [];
   let receiptGate: Promise<void> | undefined, releaseReceipt = () => {};
+  let holdFeeds = false;
+  const heldFeeds: (() => void)[] = [];
   let waiting: Message | undefined;
   const snapshot = () => ({ ...item, order_number: item.order.number, order_status: 'processing', order_total: 198000, refund_amount: 99000,
     can_message: true, viewer_role: role, can_request: false, can_seller_refund: false, dispute: null, messages });
@@ -28,9 +30,7 @@ async function fixture(page: Page, role: 'customer' | 'seller', initialCount = 3
   await page.route('**/api/config', route => route.fulfill({ json: { mode: 'demo' } }));
   await page.route('**/api/me', route => route.fulfill({ json: profile }));
   await page.route('**/api/auth/refresh', route => route.fulfill({ json: { ok: true } }));
-  await page.route('**/api/notifications?*', route => {
-    feedRequests.push(route.request().url());
-    const params = new URL(route.request().url()).searchParams;
+  const inbox = (params: URLSearchParams) => {
     const notices = [...messages, ...(waiting ? [waiting] : [])].filter(message => message.role === incomingRole).map(message => ({
       id: `seller-chat:${message.id}`, title: message.body, href: `/orders/${orderId}`, created_at: now, read_at: unread.has(message.id) ? null : now,
     })).concat([
@@ -38,8 +38,14 @@ async function fixture(page: Page, role: 'customer' | 'seller', initialCount = 3
       { id: 'seller-chat:other-2', title: 'Tin từ cuộc trò chuyện khác 2', href: '/seller?tab=sales', created_at: now, read_at: null },
       { id: 'order:status', title: 'Cập nhật trạng thái đơn hàng', href: `/orders/${orderId}`, created_at: now, read_at: null },
     ]).filter(notice => (!params.has('unread') || !notice.read_at) && (!params.has('read') || !!notice.read_at));
-    return route.fulfill({ json: { items: notices, page: 1, pages: notices.length ? 1 : 0, total: notices.length, unread_count: unread.size + 3,
-      order_chat_unread: { [item.id]: countOverride ?? unread.size, [sibling.id]: 2 } } });
+    return { items: notices, page: 1, pages: notices.length ? 1 : 0, total: notices.length, unread_count: unread.size + 3,
+      order_chat_unread: { [item.id]: countOverride ?? unread.size, [sibling.id]: 2 } };
+  };
+  await page.route('**/api/notifications?*', async route => {
+    feedRequests.push(route.request().url());
+    const json = inbox(new URL(route.request().url()).searchParams);
+    if (holdFeeds) await new Promise<void>(resolve => heldFeeds.push(resolve));
+    await route.fulfill({ json }).catch(() => {});
   });
   await page.route(`**/api/orders/${orderId}`, route => route.fulfill({ json: {
     id: orderId, number: item.order.number, user_id: profile.id, subtotal: 198000, total: 198000, discount: 0,
@@ -54,7 +60,7 @@ async function fixture(page: Page, role: 'customer' | 'seller', initialCount = 3
     if (failReceipt) { failReceipt = false; return route.fulfill({ status: 503, json: { error: 'Receipt temporarily unavailable' } }); }
     if (race) { race = false; waiting = make(5); unread.add(waiting.id); }
     for (const id of ids) unread.delete(id);
-    await route.fulfill({ json: { ok: true, updated: ids.length } });
+    await route.fulfill({ json: { ok: true, updated: ids.length, inbox: inbox(new URLSearchParams('unread=1')) } });
   });
   await page.goto(role === 'seller' ? '/seller?tab=sales' : `/orders/${orderId}`);
   await page.bringToFront();
@@ -65,8 +71,11 @@ async function fixture(page: Page, role: 'customer' | 'seller', initialCount = 3
     failNext: () => { failReceipt = true; }, raceNext: () => { race = true; },
     holdNext: () => { receiptGate = new Promise<void>(resolve => { releaseReceipt = resolve; }); },
     releaseReceipt: () => releaseReceipt(),
+    holdFeeds: () => { holdFeeds = true; },
+    heldFeeds,
+    releaseFeeds: () => { holdFeeds = false; for (const release of heldFeeds.splice(0)) release(); },
     incoming() { const message = waiting || make(6); waiting = undefined; unread.add(message.id); messages = [...messages, message]; socket?.send(JSON.stringify({ type: 'snapshot', data: snapshot() })); return message; },
-    count(value: number) { countOverride = value; },
+    count(value?: number) { countOverride = value; },
   };
 }
 
@@ -129,9 +138,9 @@ test('badge caps visually at 99+, failed receipts keep counts, and background ch
     await expect.poll(() => f.receipts.length).toBe(1);
     await expect(f.button.locator('.order-chat-trigger-badge')).toHaveText('99+');
     // The hook must retain unread status until a server-confirmed receipt.
+    f.count();
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await expect.poll(() => f.receipts.length).toBe(2);
-    f.count(0);
     await expect(f.button.locator('.order-chat-trigger-badge')).toHaveCount(0, { timeout: 15000 });
     // Headless Edge keeps every page foreground; exercise the actual visibility
     // event path with controlled browser visibility/focus state instead.
@@ -149,6 +158,22 @@ test('badge caps visually at 99+, failed receipts keep counts, and background ch
     });
     await expect.poll(() => f.receipts.some(ids => ids.includes(message.id))).toBe(true);
   } finally { await context.close(); }
+});
+
+test('committed receipts update both badges while inbox requests are stalled and stale polls cannot restore old counts', async ({ page }) => {
+  const f = await fixture(page, 'customer', 2);
+  try {
+    f.holdFeeds();
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect.poll(() => f.heldFeeds.length).toBeGreaterThan(0);
+    f.raceNext(); await f.button.click();
+    await expect(f.button.locator('.order-chat-trigger-badge')).toHaveText('1');
+    await expect(page.locator('.header-avatar-wrap .header-chat-badge')).toHaveAccessibleName('4 thông báo chưa đọc');
+    f.releaseFeeds();
+    await page.waitForTimeout(350);
+    await expect(f.button.locator('.order-chat-trigger-badge')).toHaveText('1');
+    await expect(page.locator('.header-avatar-wrap .header-chat-badge')).toHaveAccessibleName('4 thông báo chưa đọc');
+  } finally { f.releaseFeeds(); }
 });
 
 test('scrolling during a pending receipt acknowledges the new visible messages and leaves offscreen ones unread', async ({ page }) => {

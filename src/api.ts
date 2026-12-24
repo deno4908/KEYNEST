@@ -118,7 +118,7 @@ export async function api<T>(
   if (!res.ok) throw new ApiError(body?.error || "Không thể kết nối.", res.status, body?.code, body?.retry_after);
   if (
     !['GET', 'HEAD', 'OPTIONS'].includes((options.method || 'GET').toUpperCase()) &&
-    !/^\/order-chat\/[0-9a-f-]{36}\/attachments\//i.test(path) &&
+    !/^\/(order|product)-chat\/[0-9a-f-]{36}\/attachments\//i.test(path) &&
     !/^\/(admin|seller)\/variants\/[0-9a-f-]{36}\/inventory\/(shared|[0-9a-f-]{36})\/reveal$/i.test(path) &&
     typeof window !== 'undefined' &&
     typeof CustomEvent !== 'undefined'

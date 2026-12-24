@@ -1,13 +1,14 @@
 import { useEffect, useRef } from 'react';
 import type { RefObject } from 'react';
-import { api } from './api';
+import { useReadChatMessages } from './Notifications';
 
 // A read receipt covers only incoming messages visible in the active chat.
 // Opening a hidden tab or receiving a newer snapshot must not clear unseen IDs.
 export function useOrderChatRead(root: RefObject<HTMLDivElement | null>, item: string, owner: string | undefined,
-  active: boolean, version: string) {
+  active: boolean, version: string, kind: 'order' | 'product' = 'order') {
+  const read = useReadChatMessages();
   const acknowledged = useRef({ key: '', ids: new Set<string>() });
-  const key = `${owner}:${item}`;
+  const key = `${owner}:${kind}:${item}`;
   if (acknowledged.current.key !== key) acknowledged.current = { key, ids: new Set() };
   useEffect(() => {
     const log = root.current;
@@ -33,7 +34,7 @@ export function useOrderChatRead(root: RefObject<HTMLDivElement | null>, item: s
       if (!ids.length) return;
       busy = true;
       try {
-        await api(`/order-chat/${item}/read`, { method: 'POST', body: JSON.stringify({ message_ids: ids }), signal: controller.signal });
+        await read(item, ids, controller.signal, kind);
         if (!controller.signal.aborted) for (const id of ids) seen.add(id);
       } catch { /* Keep unread counts until the server confirms a later retry. */ }
       finally {
@@ -54,5 +55,5 @@ export function useOrderChatRead(root: RefObject<HTMLDivElement | null>, item: s
       window.removeEventListener('focus', schedule);
       document.removeEventListener('visibilitychange', schedule);
     };
-  }, [root, item, owner, active, version]);
+  }, [root, item, owner, active, version, kind, read]);
 }

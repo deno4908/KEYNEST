@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { FormEvent } from "react";
+import { Link } from 'react-router-dom';
 import {
   ArrowRight,
   Clock3,
@@ -9,11 +10,15 @@ import {
   Send,
   ShieldCheck,
   UserRound,
+  ChevronDown,
+  RotateCcw,
 } from "lucide-react";
 import { Badge, Modal, useStore } from "./App";
 import { api, date, money, post } from "./api";
 import { Avatar } from "./Avatar";
 import type { Overview, Ticket } from "./types";
+import { sameSupportText, supportAuthor, supportMessages, supportRoles } from './support-content';
+import './support-customer.css';
 
 const priorities = { low: "Thấp", normal: "Bình thường", high: "Ưu tiên cao" };
 export function TicketHistory({
@@ -26,30 +31,28 @@ export function TicketHistory({
   avatar?: string | null;
 }) {
   const { user } = useStore();
-  const avatarUrl = avatar || (user?.id === ticket.user_id ? user.avatar_url : null);
-  const messages =
-    ticket.messages ||
-    (ticket.reply
-      ? [{ id: "legacy", role: "admin", body: ticket.reply, created_at: null }]
-      : []);
+  const initial = ticket.initial_author || (ticket.refund_item_id
+    ? { name: 'Lý do hoàn tiền', avatar_url: null, role: 'system' }
+    : { name: user?.id === ticket.user_id ? user.name : name, avatar_url: avatar || (user?.id === ticket.user_id ? user.avatar_url : null), role: 'customer' });
+  const messages = supportMessages(ticket);
   return (
     <div className="ticket-thread">
-      <article className="thread-message customer">
-        <Avatar className="thread-avatar" name={name} url={avatarUrl} />
+      <article className={`thread-message ${initial.role}`}>
+        <Avatar className="thread-avatar" name={initial.name} url={initial.avatar_url} />
         <div className="thread-bubble">
           <header>
-            <strong>{name}</strong>
+            <strong>{initial.name}<span className="thread-role">{supportRoles[initial.role]}</span></strong>
             <time>{date(ticket.created_at)}</time>
           </header>
           <p>{ticket.message}</p>
         </div>
       </article>
-      {messages.map((m) => (
-        <article className={`thread-message ${m.role}`} key={m.id}>
-          {m.role === "admin" ? <span className="thread-avatar thread-brand" aria-label="KEYNEST">//</span> : <Avatar className="thread-avatar" name={m.role === 'seller' ? 'Người bán' : name} url={m.role === 'seller' ? null : avatarUrl} />}
+      {messages.map((m) => { const author = supportAuthor(m); return (
+        <article className={`thread-message ${author.role}`} key={m.id}>
+          <Avatar className="thread-avatar" name={author.name} url={author.avatar_url} />
           <div className="thread-bubble">
             <header>
-              <strong>{m.role === "admin" ? "KEYNEST hỗ trợ" : m.role === 'seller' ? 'Người bán' : name}</strong>
+              <strong>{author.name}<span className="thread-role">{supportRoles[author.role]}</span></strong>
               <time>
                 {m.created_at ? date(m.created_at) : "Phản hồi trước đây"}
               </time>
@@ -57,7 +60,7 @@ export function TicketHistory({
             <p>{m.body}</p>
           </div>
         </article>
-      ))}
+      ); })}
     </div>
   );
 }
@@ -76,6 +79,12 @@ export function CustomerTicketCard({
     [body, setBody] = useState(""),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  const threadId = useId();
+  const messages = supportMessages(ticket), latest = messages.at(-1);
+  const preview = latest?.body || ticket.reply || ticket.message;
+  const previewMessage = [...messages].reverse().find(message => sameSupportText(message.body, preview));
+  const previewName = previewMessage ? supportAuthor(previewMessage).name :
+    sameSupportText(preview, ticket.message) ? ticket.initial_author?.name || (ticket.refund_item_id ? 'Lý do hoàn tiền' : 'Nội dung yêu cầu') : 'Kết quả xử lý';
   async function reply(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
@@ -92,32 +101,34 @@ export function CustomerTicketCard({
     }
   }
   return (
-    <article className="support-ticket customer-ticket">
-      <div>
-        <strong>{ticket.subject}</strong>
-        <Badge status={ticket.status} />
+    <article className={`support-ticket customer-ticket${expanded ? ' is-expanded' : ''}`}>
+      <div className="customer-ticket-header">
+        <span className="customer-ticket-icon" aria-hidden="true">{ticket.refund_item_id ? <RotateCcw size={18} /> : <MessageSquare size={18} />}</span>
+        <div className="customer-ticket-title"><strong>{ticket.subject}</strong><small><time dateTime={ticket.created_at}>{date(ticket.created_at)}</time></small></div>
+        {ticket.refund_item_id && ticket.status === 'closed' ? <span className="badge status-closed">Đã xử lý</span> : <Badge status={ticket.status} />}
       </div>
-      <small>{date(ticket.created_at)}</small>
-      <p className="pre-wrap">{ticket.message}</p>
-      {!expanded && ticket.reply && (
-        <div className="ticket-reply">
-          <strong>KEYNEST phản hồi</strong>
-          <p className="pre-wrap">{ticket.reply}</p>
+      {!expanded && (
+        <div className="customer-ticket-preview">
+          <strong>{previewName}</strong>
+          <p>{preview}</p>
         </div>
       )}
-      <button
+      <div className="customer-ticket-actions"><button
         type="button"
         className="text-button"
+        aria-expanded={expanded}
+        aria-controls={threadId}
         onClick={() => setExpanded(!expanded)}
       >
         <MessageSquare size={15} />
         {expanded
           ? "Thu gọn trao đổi"
-          : `Xem trao đổi & trả lời (${(ticket.messages?.length || (ticket.reply ? 1 : 0)) + 1})`}
-      </button>
+          : `Xem trao đổi & trả lời (${messages.length + 1})`}
+        <ChevronDown size={14} className="customer-ticket-chevron" aria-hidden="true" />
+      </button>{ticket.order_id && <Link to={`/orders/${ticket.order_id}`} className="customer-ticket-order">Xem đơn hàng<ArrowRight size={13} /></Link>}</div>
       {expanded && (
-        <>
-          <TicketHistory ticket={ticket} name="Bạn" />
+        <div id={threadId} className="customer-ticket-conversation">
+          <TicketHistory ticket={ticket} />
           <form className="ticket-customer-reply" onSubmit={reply}>
             <label>
               Trả lời cửa hàng
@@ -139,7 +150,7 @@ export function CustomerTicketCard({
               {busy ? "Đang gửi…" : "Gửi trả lời"}
             </button>
           </form>
-        </>
+        </div>
       )}
     </article>
   );

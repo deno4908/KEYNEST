@@ -33,6 +33,7 @@
     "express-rate-limit": "^8.7.3",
     "helmet": "^8.1.0",
     "jose": "^6.2.12",
+    "jsqr": "1.4.0",
     "kafkajs": "^2.2.4",
     "lucide-react": "^0.468.0",
     "qrcode": "^1.5.4",

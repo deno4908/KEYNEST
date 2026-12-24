@@ -1,15 +1,18 @@
 import { Fragment, useEffect, useId, useRef, useState } from "react";
 import type { CSSProperties } from 'react';
 import { createPortal } from "react-dom";
-import { api, date, money, post, statuses } from "./api";
+import { api, ApiError, date, money, post, statuses } from "./api";
 import { Modal, useStore } from "./App";
 import { ArrowDown, ArrowLeft, Check, ChevronDown, Clock3, Copy, FileText, Headphones, ImagePlus, Info, LoaderCircle, MessageCircle, Package, Paperclip, RotateCcw, Search, Send, ShieldCheck, Smile, Sparkles, Wallet, X } from 'lucide-react';
 import './order-chat.css';
 import { useChatLive } from "./useChatLive";
 import { ChatAttachment } from './ChatAttachment';
 import { Avatar } from './Avatar';
+import { ChatTradeWarning } from './ChatTradeWarning';
+import './product-messages.css';
 import { useOrderChatUnread } from './Notifications';
 import { useOrderChatRead } from './useOrderChatRead';
+import { sameSupportText } from './support-content';
 import { CHAT_FILE_ACCEPT, CHAT_FILE_COUNT, CHAT_FILE_LIMIT, CHAT_FILE_TYPES, chatFileExtension, chatFileSize } from '../shared/chat-attachments.js';
 import type { ChatAttachment as Attachment } from '../shared/chat-attachments.js';
 
@@ -30,6 +33,7 @@ export type SellerDispute = {
   can_resolve?: boolean;
 };
 type Conversation = {
+  product_slug?: string;
   viewer_role?: string;
   can_message?: boolean;
   name: string;
@@ -65,12 +69,14 @@ function dayLabel(value: string) {
 export function OrderChatButton({
   itemId,
   label = "Chat với người bán",
+  kind = 'order',
 }: {
   itemId: string;
   label?: string;
+  kind?: 'order' | 'product';
 }) {
   const [open, setOpen] = useState(false);
-  const unread = useOrderChatUnread(itemId), unreadId = useId();
+  const unread = useOrderChatUnread(itemId, kind), unreadId = useId();
   return (
     <>
       <button
@@ -88,7 +94,7 @@ export function OrderChatButton({
       </button>
       {open &&
         createPortal(
-          <OrderChat itemId={itemId} close={() => setOpen(false)} />,
+          <OrderChat itemId={itemId} kind={kind} close={() => setOpen(false)} />,
           document.body,
         )}
     </>
@@ -98,10 +104,12 @@ export function OrderChat({
   itemId,
   close,
   admin = false,
+  kind = 'order',
 }: {
   itemId: string;
   close: () => void;
   admin?: boolean;
+  kind?: 'order' | 'product';
 }) {
   const { user } = useStore();
   const [data, setData] = useState<Conversation | null>(null),
@@ -151,7 +159,7 @@ export function OrderChat({
   const buyerPerson: ChatPerson = data?.participants?.customer || { name: viewerRole === 'customer' ? user?.name || 'Người mua' : 'Người mua', avatar_url: viewerRole === 'customer' ? user?.avatar_url : null };
   const peer = viewerRole === 'seller' ? buyerPerson : sellerPerson;
   const logRef = useRef<HTMLDivElement>(null);
-  useOrderChatRead(logRef, itemId, user?.id, !!data && !readOnly && !requesting && !query.trim(), data?.messages.map(message => message.id).join(',') || '');
+  useOrderChatRead(logRef, itemId, user?.id, !!data && !readOnly && !requesting && !query.trim(), data?.messages.map(message => message.id).join(',') || '', kind);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const followLatest = useRef(true);
   const previousMessage = useRef<string | undefined>(undefined);
@@ -202,7 +210,7 @@ export function OrderChat({
     setAwayFromLatest(false);
     setUnreadCount(0);
   }, [itemId, user?.id]);
-  const live = useChatLive<Conversation>(`order:${itemId}`, user?.id, next => {
+  const live = useChatLive<Conversation>(`${kind}:${itemId}`, user?.id, next => {
     setData(next);
     setError('');
   }, setError);
@@ -219,9 +227,19 @@ export function OrderChat({
         setUploadProgress(`Đang tải tệp ${index + 1}/${files.length}…`);
         const form = new FormData();
         form.append('file', file.file);
-        const uploaded = file.uploaded || await api<Attachment>(`/order-chat/${itemId}/attachments/${file.id}`, {
-          method: 'POST', body: form, signal: controller.signal,
-        });
+        let uploaded: Attachment;
+        try {
+          uploaded = file.uploaded || await api<Attachment>(`/${kind}-chat/${itemId}/attachments/${file.id}`, {
+            method: 'POST', body: form, signal: controller.signal,
+          });
+        } catch (error) {
+          if (error instanceof ApiError && error.code === 'CHAT_QR_BLOCKED') {
+            if (file.preview) URL.revokeObjectURL(file.preview);
+            setFiles(current => current.filter(row => row.id !== file.id));
+            setRequestId(crypto.randomUUID());
+          }
+          throw error;
+        }
         attachmentIds.push(uploaded.id);
         setFiles(current => current.map(row => row.id === file.id ? { ...row, uploaded } : row));
       }
@@ -261,6 +279,8 @@ export function OrderChat({
   };
   const pending =
     data?.dispute && ["open", "agreed"].includes(data.dispute.status);
+  const refundReason = data?.dispute?.reason?.trim();
+  const refundResolution = data?.dispute?.resolution?.trim();
   const visibleMessages = data?.messages.filter(message => [message.body, ...(message.attachments || []).map(file => file.name)].some(text => text.toLocaleLowerCase('vi').includes(query.trim().toLocaleLowerCase('vi')))) ?? [];
   const addFiles = (selected: FileList | File[]) => {
     if (busy || readOnly) return;
@@ -279,7 +299,13 @@ export function OrderChat({
     setFiles(files.filter(row => row.id !== id));
     setRequestId(crypto.randomUUID());
   };
-  const suggestions = viewerRole === 'seller' ? [
+  const suggestions = kind === 'product' ? (viewerRole === 'seller' ? [
+    { label: 'Chào khách', body: 'Chào bạn! Bạn cần tư vấn thông tin nào về sản phẩm?' },
+    { label: 'Cách mua hàng', body: 'Bạn chọn gói trên trang sản phẩm và thanh toán qua KEYNEST để được ghi nhận đơn hàng nhé.' },
+  ] : [
+    { label: 'Tư vấn sản phẩm', body: 'Chào shop, mình muốn được tư vấn thêm về sản phẩm này.' },
+    { label: 'Cách sử dụng', body: 'Shop cho mình hỏi cách sử dụng và điều kiện bảo hành của sản phẩm nhé.' },
+  ]) : viewerRole === 'seller' ? [
     { label: 'Xác nhận đơn', body: 'Chào bạn! Mình đã nhận được đơn hàng và sẽ kiểm tra cho bạn nhé.' },
     { label: 'Hướng dẫn sử dụng', body: 'Bạn cần hỗ trợ ở bước nào khi sử dụng sản phẩm?' },
     { label: 'Cần thêm thông tin', body: 'Bạn mô tả thêm vấn đề đang gặp để mình kiểm tra nhé.' },
@@ -311,14 +337,15 @@ export function OrderChat({
       style={viewport ? { '--order-chat-height': `${viewport.height}px`, '--order-chat-top': `${viewport.top}px` } as CSSProperties : undefined}
       title={<span className="order-chat-heading">
         {requesting ? <span className="order-chat-heading-icon" aria-hidden="true"><RotateCcw size={23} /></span> : <Avatar name={peer.name} url={peer.avatar_url} className="order-chat-heading-icon order-chat-heading-avatar" />}
-        <span className="order-chat-heading-copy"><span>{requesting ? viewerRole === 'seller' ? 'Hoàn tiền cho người mua' : 'Yêu cầu hoàn tiền' : readOnly ? 'Theo dõi cuộc trò chuyện' : peer.name}</span><small>{requesting ? 'Hỗ trợ xử lý đơn hàng' : readOnly ? `${buyerPerson.name} · ${sellerPerson.name}` : `${viewerRole === 'seller' ? 'Người mua' : 'Người bán'} · Trao đổi về đơn hàng`}</small></span>
+        <span className="order-chat-heading-copy"><span>{requesting ? viewerRole === 'seller' ? 'Hoàn tiền cho người mua' : 'Yêu cầu hoàn tiền' : readOnly ? 'Theo dõi cuộc trò chuyện' : peer.name}</span><small>{requesting ? 'Hỗ trợ xử lý đơn hàng' : readOnly ? `${buyerPerson.name} · ${sellerPerson.name}` : `${viewerRole === 'seller' ? 'Người mua' : 'Người bán'} · ${kind === 'product' ? 'Tư vấn trước khi mua' : 'Trao đổi về đơn hàng'}`}</small></span>
       </span>}
       close={() => !busy && close()}
     >
       <div className="order-chat-context">
-        <div className="order-chat-intro"><Package size={19} /><div><span>ĐƠN HÀNG</span><strong>{data ? `${data.order_number} · ${data.name}` : 'Đang tải cuộc trò chuyện…'}</strong></div></div>
-        {data && <span className={`order-chat-order-status${data.order_status === 'completed' ? ' is-completed' : ''}`}>{statuses[data.order_status] || data.order_status}</span>}
+        <div className="order-chat-intro"><Package size={19} /><div><span>{kind === 'product' ? 'SẢN PHẨM' : 'ĐƠN HÀNG'}</span><strong>{data ? kind === 'product' ? data.name : `${data.order_number} · ${data.name}` : 'Đang tải cuộc trò chuyện…'}</strong></div></div>
+        {data && kind === 'order' && <span className={`order-chat-order-status${data.order_status === 'completed' ? ' is-completed' : ''}`}>{statuses[data.order_status] || data.order_status}</span>}
       </div>
+      <ChatTradeWarning />
       {error && (
         <p className="form-error" role="alert">
           {error}
@@ -328,10 +355,10 @@ export function OrderChat({
         <p className={`order-chat-connection${live.connected ? ' is-connected' : ''}`} role="status"><span aria-hidden="true" />{live.connected ? 'Đã kết nối chat trực tiếp' : 'Đang kết nối lại chat…'}</p>
         <div className="order-chat-toolbar-actions">
           {!requesting && <button type="button" className={`icon-button${searchOpen ? ' is-active' : ''}`} disabled={!data} aria-label="Tìm tin nhắn" title="Tìm tin nhắn" aria-expanded={searchOpen} aria-controls={searchId} onClick={() => { setSearchOpen(!searchOpen); setQuery(''); }}><Search size={18} /></button>}
-          <button type="button" className={`icon-button${detailsOpen ? ' is-active' : ''}`} disabled={!data} aria-label="Thông tin đơn hàng" title="Thông tin đơn hàng" aria-expanded={detailsOpen} aria-controls={detailsId} onClick={() => setDetailsOpen(!detailsOpen)}><Info size={18} /></button>
+          {kind === 'order' && <button type="button" className={`icon-button${detailsOpen ? ' is-active' : ''}`} disabled={!data} aria-label="Thông tin đơn hàng" title="Thông tin đơn hàng" aria-expanded={detailsOpen} aria-controls={detailsId} onClick={() => setDetailsOpen(!detailsOpen)}><Info size={18} /></button>}
         </div>
       </div>
-      {!data && <div className="order-chat-loading"><LoaderCircle size={28} className="order-chat-spinner" /><strong>Đang tải cuộc trò chuyện</strong><p>Thông tin đơn và lịch sử tin nhắn sẽ xuất hiện tại đây.</p></div>}
+      {!data && <div className="order-chat-loading"><LoaderCircle size={28} className="order-chat-spinner" /><strong>Đang tải cuộc trò chuyện</strong><p>Thông tin {kind === 'product' ? 'sản phẩm' : 'đơn'} và lịch sử tin nhắn sẽ xuất hiện tại đây.</p></div>}
       {data && <div className={`order-chat-workspace${detailsOpen ? ' has-details' : ''}`}>
         <div className="order-chat-main">
           {!requesting && <>
@@ -346,10 +373,10 @@ export function OrderChat({
             ref={logRef}
             onScroll={() => { const el = logRef.current; if (el) { const near = el.scrollHeight - el.scrollTop - el.clientHeight < 60; followLatest.current = near; setAwayFromLatest(!near); if (near) setUnreadCount(0); } }}
             role="log"
-            aria-label="Tin nhắn đơn hàng"
+            aria-label={kind === 'product' ? 'Tin nhắn sản phẩm' : 'Tin nhắn đơn hàng'}
             aria-live="polite"
           >
-            {!data.messages.length && <div className="order-chat-empty"><span className="order-chat-empty-icon"><MessageCircle size={35} /><Sparkles size={16} /></span><span className="order-chat-eyebrow">MỌI TRAO ĐỔI, MỘT NƠI</span><strong>Bắt đầu cuộc trò chuyện</strong><p>Hỏi về sản phẩm, theo dõi đơn hàng hoặc trao đổi trực tiếp với {viewerRole === 'seller' ? 'người mua' : 'người bán'}.</p><small><ShieldCheck size={14} />KEYNEST có thể xem để hỗ trợ đơn hàng.</small></div>}
+            {!data.messages.length && <div className="order-chat-empty"><span className="order-chat-empty-icon"><MessageCircle size={35} /><Sparkles size={16} /></span><span className="order-chat-eyebrow">MỌI TRAO ĐỔI, MỘT NƠI</span><strong>Bắt đầu cuộc trò chuyện</strong><p>{kind === 'product' ? 'Trao đổi về thông tin, cách sử dụng và điều kiện bảo hành của sản phẩm trước khi đặt mua.' : `Hỏi về sản phẩm, theo dõi đơn hàng hoặc trao đổi trực tiếp với ${viewerRole === 'seller' ? 'người mua' : 'người bán'}.`}</p><small><ShieldCheck size={14} />KEYNEST có thể xem để hỗ trợ khách hàng.</small></div>}
             {!!data.messages.length && !visibleMessages.length && <div className="order-chat-empty"><Search size={30} /><strong>Không tìm thấy tin nhắn</strong><p>Thử từ khóa khác hoặc xóa nội dung tìm kiếm.</p><button type="button" className="button button-outline button-small" onClick={() => setQuery('')}>Xóa tìm kiếm</button></div>}
             {visibleMessages.map((m, index) => {
               const own = !readOnly && m.role === viewerRole;
@@ -365,7 +392,8 @@ export function OrderChat({
                   <div className="chat-message-content">
                     {!grouped && <strong>{author.name}<span>{own ? 'Bạn' : m.role === 'seller' ? 'Người bán' : m.role === 'customer' ? 'Người mua' : 'Quản trị viên'}</span></strong>}
                     {m.body && <p className="seller-preserve">{m.body}</p>}
-                    {!!m.attachments?.length && <div className="chat-message-attachments">{m.attachments.map(file => <ChatAttachment key={file.id} itemId={itemId} file={file} onImageLoad={() => { if (followLatest.current) scrollToLatest(); }} />)}</div>}
+                    {!m.body && !m.attachments?.length && <p className="chat-recalled-file">Ảnh hoặc tệp đã được thu hồi.</p>}
+                    {!!m.attachments?.length && <div className="chat-message-attachments">{m.attachments.map(file => <ChatAttachment key={file.id} itemId={itemId} kind={kind} file={file} onImageLoad={() => { if (followLatest.current) scrollToLatest(); }} />)}</div>}
                     <small><time dateTime={m.created_at} title={date(m.created_at)}>{chatTime.format(new Date(m.created_at))}</time>{own && <span title="Tin nhắn đã được lưu"><Check size={12} />Đã gửi</span>}</small>
                   </div>
                 </article>
@@ -438,13 +466,17 @@ export function OrderChat({
           </>}
           <div className={`order-chat-tools${requesting ? ' order-chat-tools-expanded' : ''}`}>
           {data.dispute && (
-            <section className="order-dispute-card">
-              <div className="order-dispute-heading"><strong>{data.dispute.needs_admin ? 'Quá 48 giờ · Chờ admin' : state[data.dispute.status]}</strong><span>{money(data.dispute.amount ?? data.refund_amount)}</span></div>
-              <small>{data.name} · {data.variant_name} · Số lượng: {data.quantity}</small>
-              {data.dispute.reason && (
-                <p className="seller-preserve">{data.dispute.reason}</p>
-              )}
-              {data.dispute.resolution && <p>{data.dispute.resolution}</p>}
+            <section className={`order-dispute-card is-${data.dispute.status}`} aria-label="Trạng thái hoàn tiền">
+              <details key={data.dispute.status} open={!!pending}>
+              <summary className="order-dispute-heading">
+                <span className="order-dispute-icon" aria-hidden="true">{data.dispute.status === 'refunded' ? <Check size={17} /> : <RotateCcw size={17} />}</span>
+                <span className="order-dispute-copy"><strong>{data.dispute.needs_admin ? 'Quá 48 giờ · Chờ admin' : state[data.dispute.status]}</strong><small>{data.name}{data.variant_name && !sameSupportText(data.name, data.variant_name) && ` · ${data.variant_name}`} · SL: {data.quantity}</small></span>
+                <span className="order-dispute-amount">{money(data.dispute.amount ?? data.refund_amount)}</span>
+                <ChevronDown className="order-dispute-chevron" size={16} aria-hidden="true" />
+              </summary>
+              <div className="order-dispute-content">
+              {refundReason && <div className="order-dispute-note"><strong>Lý do</strong><p>{refundReason}</p></div>}
+              {refundResolution && !sameSupportText(refundReason, refundResolution) && <div className="order-dispute-note"><strong>Kết quả xử lý</strong><p>{refundResolution}</p></div>}
               {pending && (
                 <p>
                   {viewerRole === 'seller' && data.can_seller_refund ? 'Bạn có thể xác nhận hoàn trực tiếp vào ví người mua cho sản phẩm này.' : 'Chỉ giữ tiền sản phẩm này. Hai bên đồng ý sẽ hoàn vào ví người mua.'}
@@ -463,6 +495,8 @@ export function OrderChat({
                     Đồng ý hoàn {money(data.dispute.amount ?? data.refund_amount)} vào ví
                   </button>
                 )}
+              </div>
+              </details>
             </section>
           )}
           {requesting && (
