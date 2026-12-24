@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import sharp from 'sharp';
-import { prepareChatFile } from '../server/chat-attachments.js';
+import { prepareChatFile, readChatUpload } from '../server/chat-attachments.js';
 import { SELLER_TERMS_VERSION } from '../shared/seller-terms.js';
 
 test('chat file validation checks content, filename, type, size and image decoding', async () => {
@@ -28,6 +28,33 @@ test('chat file validation checks content, filename, type, size and image decodi
   await assert.rejects(prepareChatFile(Buffer.alloc(0), 'empty.txt'));
   await assert.rejects(prepareChatFile(Buffer.alloc(8388609), 'large.txt'));
   assert.equal((await prepareChatFile(Buffer.alloc(8388608, 'a'), 'maximum.txt')).metadata.bytes, 8388608);
+});
+
+test('multipart uploads accept one UTF-8 named file and reject extra fields, malformed envelopes and oversized content', async () => {
+  const parse = async form => {
+    const envelope = new Response(form);
+    return readChatUpload(Buffer.from(await envelope.arrayBuffer()), envelope.headers.get('content-type'));
+  };
+  const single = (bytes, name = 'Ảnh sản phẩm.txt') => {
+    const form = new FormData(); form.append('file', new Blob([bytes]), name); return form;
+  };
+  const file = await parse(single('Nội dung UTF-8'));
+  assert.equal(decodeURIComponent(file.name), 'Ảnh sản phẩm.txt');
+  assert.equal(file.buffer.toString(), 'Nội dung UTF-8');
+  const maximum = await parse(single(Buffer.alloc(8388608, 'a')));
+  assert.equal(maximum.buffer.length, 8388608);
+  await assert.rejects(parse(single(Buffer.alloc(8388609, 'a'))), error => error.status === 413);
+  for (const field of ['file', 'extra']) {
+    const form = single('first'); form.append(field, new Blob(['second']), 'second.txt');
+    await assert.rejects(parse(form));
+  }
+  const extra = single('first'); extra.append('description', 'not accepted'); await assert.rejects(parse(extra));
+  const wrong = new FormData(); wrong.append('upload', new Blob(['wrong']), 'wrong.txt'); await assert.rejects(parse(wrong));
+  await assert.rejects(parse(new FormData()));
+  await assert.rejects(readChatUpload(Buffer.from('broken'), 'multipart/form-data'));
+  await assert.rejects(readChatUpload(Buffer.from('--boundary\r\ninvalid'), 'multipart/form-data; boundary=boundary'));
+  await assert.rejects(prepareChatFile((await parse(single('content', '../hidden.txt'))).buffer, encodeURIComponent('../hidden.txt')));
+  assert.throws(() => readChatUpload(Buffer.from('x'), 'image/png'), error => error.status === 415);
 });
 
 test('private order attachments enforce participants, immutable uploads, linking, retries, downloads and integrity', async t => {
@@ -71,7 +98,11 @@ test('private order attachments enforce participants, immutable uploads, linking
   assert.equal((await upload(path, outsiderCookie)).status, 403);
   assert.equal((await upload(path, adminCookie)).status, 403);
   assert.equal((await upload(path, buyerCookie, text, 'note.txt', { Origin: 'https://evil.test' })).status, 403);
-  const uploaded = await upload(path, buyerCookie);
+  const multipartUpload = (target, cookie, content, name) => {
+    const form = new FormData(); form.append('file', new Blob([content]), name);
+    return fetch(base + target, { method: 'POST', headers: { Origin: origin, 'X-App-Request': 'keynest', Cookie: cookie }, body: form });
+  };
+  const uploaded = await multipartUpload(path, buyerCookie, text, 'ghi chú.txt');
   assert.equal(uploaded.status, 201);
   const file = await uploaded.json();
   assert.equal(file.name, 'ghi chú.txt'); assert.equal(file.id, id);
@@ -105,13 +136,13 @@ test('private order attachments enforce participants, immutable uploads, linking
   }
   const photoId = randomUUID(), photoPath = `/order-chat/${item}/attachments/${photoId}`;
   const png = await sharp({ create: { width: 900, height: 500, channels: 3, background: '#bed7e5' } }).png().toBuffer();
-  assert.equal((await upload(photoPath, sellerCookie, png, 'Ảnh.png')).status, 201);
+  assert.equal((await multipartUpload(photoPath, sellerCookie, png, 'Ảnh.png')).status, 201);
   const photo = await request(photoPath + '?thumbnail=1', { cookie: sellerCookie });
   assert.equal(photo.status, 200);
   assert.equal(photo.headers.get('content-type'), 'image/webp');
   assert.equal((await sharp(Buffer.from(await photo.arrayBuffer())).metadata()).width, 640);
   assert.equal((await upload(`/order-chat/${item}/attachments/${randomUUID()}`, buyerCookie, Buffer.alloc(8388609), 'large.txt')).status, 413);
-  assert.equal((await upload(`/order-chat/${item}/attachments/${randomUUID()}`, buyerCookie, Buffer.alloc(8388608, 'a'), 'maximum.txt')).status, 201);
+  assert.equal((await multipartUpload(`/order-chat/${item}/attachments/${randomUUID()}`, buyerCookie, Buffer.alloc(8388608, 'a'), 'maximum.txt')).status, 201);
   writeFileSync(join(directory, 'order-chat-attachments', item, id), 'tampered');
   assert.equal((await request(path, { cookie: buyerCookie })).status, 503);
   const old = store.db.order_chat_attachments.find(row => row.id === photoId);

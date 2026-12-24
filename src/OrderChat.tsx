@@ -3,7 +3,7 @@ import type { CSSProperties } from 'react';
 import { createPortal } from "react-dom";
 import { api, date, money, post, statuses } from "./api";
 import { Modal, useStore } from "./App";
-import { ArrowDown, ArrowLeft, Check, ChevronDown, Copy, FileText, Headphones, ImagePlus, Info, LoaderCircle, MessageCircle, Package, Paperclip, RotateCcw, Search, Send, ShieldCheck, Smile, Sparkles, X } from 'lucide-react';
+import { ArrowDown, ArrowLeft, Check, ChevronDown, Clock3, Copy, FileText, Headphones, ImagePlus, Info, LoaderCircle, MessageCircle, Package, Paperclip, RotateCcw, Search, Send, ShieldCheck, Smile, Sparkles, Wallet, X } from 'lucide-react';
 import './order-chat.css';
 import { useChatLive } from "./useChatLive";
 import { ChatAttachment } from './ChatAttachment';
@@ -125,11 +125,12 @@ export function OrderChat({
   const uploadController = useRef<AbortController | null>(null);
   filesRef.current = files;
   useEffect(() => () => { uploadController.current?.abort(); for (const file of filesRef.current) if (file.preview) URL.revokeObjectURL(file.preview); }, []);
-  const [detailsOpen, setDetailsOpen] = useState(() => window.matchMedia('(min-width: 900px)').matches);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [suggestionsOpen, setSuggestionsOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false), [query, setQuery] = useState('');
   const [emojiOpen, setEmojiOpen] = useState(false), [copied, setCopied] = useState(false);
   const [awayFromLatest, setAwayFromLatest] = useState(false), [unreadCount, setUnreadCount] = useState(0);
-  const detailsId = useId(), searchId = useId(), emojiId = useId(), composerHintId = useId();
+  const detailsId = useId(), searchId = useId(), emojiId = useId(), composerHintId = useId(), suggestionsId = useId(), refundReasonId = useId(), refundHintId = useId();
   const readOnly = data?.can_message === undefined ? admin || user?.role === 'admin' : !data.can_message;
   const viewerRole = data?.viewer_role || (user?.role === 'seller' ? 'seller' : 'customer');
   const logRef = useRef<HTMLDivElement>(null);
@@ -139,7 +140,7 @@ export function OrderChat({
   const lastMessage = data?.messages.at(-1)?.id;
   const hasConversation = data !== null;
   useEffect(() => {
-    if (viewport?.keyboard) setDetailsOpen(false);
+    if (viewport?.keyboard) { setDetailsOpen(false); setSuggestionsOpen(false); }
   }, [viewport?.keyboard]);
   useEffect(() => {
     const log = logRef.current;
@@ -198,8 +199,10 @@ export function OrderChat({
       const attachmentIds: string[] = [];
       if (action === 'message') for (const [index, file] of files.entries()) {
         setUploadProgress(`Đang tải tệp ${index + 1}/${files.length}…`);
+        const form = new FormData();
+        form.append('file', file.file);
         const uploaded = file.uploaded || await api<Attachment>(`/order-chat/${itemId}/attachments/${file.id}`, {
-          method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.file.name) }, body: file.file, signal: controller.signal,
+          method: 'POST', body: form, signal: controller.signal,
         });
         attachmentIds.push(uploaded.id);
         setFiles(current => current.map(row => row.id === file.id ? { ...row, uploaded } : row));
@@ -221,6 +224,7 @@ export function OrderChat({
         setFiles([]);
         setRequestId(crypto.randomUUID());
         setEmojiOpen(false);
+        setSuggestionsOpen(false);
         setQuery('');
         requestAnimationFrame(() => { scrollToLatest(); composerRef.current?.focus(); });
       } else {
@@ -275,6 +279,7 @@ export function OrderChat({
     setBody(body.slice(0, start) + insert + body.slice(end));
     setRequestId(crypto.randomUUID());
     setEmojiOpen(false);
+    setSuggestionsOpen(false);
     requestAnimationFrame(() => { textarea?.focus(); textarea?.setSelectionRange(start + insert.length, start + insert.length); });
   };
   const copyOrderNumber = async () => {
@@ -284,7 +289,7 @@ export function OrderChat({
   };
   return (
     <Modal
-      className={`order-chat-modal${viewport && viewport.height < 560 ? ' order-chat-compact' : ''}${viewport?.keyboard ? ' order-chat-keyboard-open' : ''}`}
+      className={`order-chat-modal${requesting ? ' order-chat-refund' : ''}${viewport && viewport.height < 560 ? ' order-chat-compact' : ''}${viewport?.keyboard ? ' order-chat-keyboard-open' : ''}`}
       style={viewport ? { '--order-chat-height': `${viewport.height}px`, '--order-chat-top': `${viewport.top}px` } as CSSProperties : undefined}
       title={<span className="order-chat-heading">
         <span className="order-chat-heading-icon" aria-hidden="true">{requesting ? <RotateCcw size={23} /> : <MessageCircle size={25} />}</span>
@@ -358,7 +363,7 @@ export function OrderChat({
               onDrop={event => { event.preventDefault(); setDragging(false); addFiles(event.dataTransfer.files); }}>
               <input type="file" hidden multiple accept=".jpg,.jpeg,.png,.webp" ref={imageInput} aria-label="Chọn ảnh đính kèm" onChange={event => { if (event.target.files) addFiles(event.target.files); event.target.value = ''; }} />
               <input type="file" hidden multiple accept={CHAT_FILE_ACCEPT} ref={fileInput} aria-label="Chọn tệp đính kèm" onChange={event => { if (event.target.files) addFiles(event.target.files); event.target.value = ''; }} />
-              <div className="order-chat-suggestions" aria-label="Gợi ý tin nhắn"><Sparkles size={15} aria-hidden="true" />{suggestions.map(suggestion => <button key={suggestion.label} type="button" disabled={busy} onClick={() => insertDraft(suggestion.body, true)}>{suggestion.label}</button>)}</div>
+              {suggestionsOpen && <div className="order-chat-suggestions" id={suggestionsId} aria-label="Gợi ý tin nhắn"><Sparkles size={15} aria-hidden="true" />{suggestions.map(suggestion => <button key={suggestion.label} type="button" disabled={busy} onClick={() => insertDraft(suggestion.body, true)}>{suggestion.label}</button>)}</div>}
               {!!files.length && <div className="order-chat-draft-files" aria-label="Tệp chờ gửi">{files.map(file => <div className="order-chat-draft-file" key={file.id}>
                 {file.preview ? <img src={file.preview} alt={`Xem trước ${file.file.name}`} /> : <span className="order-chat-draft-file-icon"><FileText size={20} /></span>}
                 <div><strong>{file.file.name}</strong><small>{chatFileSize(file.file.size)}{file.uploaded ? ' · Đã tải lên' : ''}</small></div>
@@ -405,13 +410,13 @@ export function OrderChat({
                 <button type="button" className={`icon-button${emojiOpen ? ' is-active' : ''}`} disabled={busy} aria-label="Chọn biểu cảm" aria-expanded={emojiOpen} aria-controls={emojiId} onClick={() => setEmojiOpen(!emojiOpen)}><Smile size={18} /></button>
                 {emojiOpen && <div id={emojiId} className="order-chat-emoji-picker" role="group" aria-label="Biểu cảm">{emojis.map(emoji => <button type="button" key={emoji} disabled={busy} aria-label={`Chèn ${emoji}`} onClick={() => insertDraft(emoji)}>{emoji}</button>)}</div>}
               </div>
+              <button type="button" className={`icon-button order-chat-quick-replies${suggestionsOpen ? ' is-active' : ''}`} title="Gợi ý tin nhắn" aria-label="Gợi ý tin nhắn" aria-expanded={suggestionsOpen} aria-controls={suggestionsId} disabled={busy} onClick={() => setSuggestionsOpen(!suggestionsOpen)}><Sparkles size={18} /></button>
               <small id={composerHintId}>{touchInput ? 'Nhấn nút gửi để gửi tin nhắn' : <><kbd>Enter</kbd> gửi · <kbd>Shift + Enter</kbd> xuống dòng</>}</small>
               <span className={body.length >= 2900 ? 'is-near-limit' : ''}>{body.length.toLocaleString('vi-VN')}/3.000</span>
             </div>
             </div>
           )}
           </>}
-          {requesting && <div className="order-chat-refund-heading"><button type="button" className="icon-button" aria-label="Quay lại chat" disabled={busy} onClick={() => setRequesting(false)}><ArrowLeft size={18} /></button><div><strong>Giải quyết vấn đề đơn hàng</strong><p>Gửi yêu cầu để hai bên cùng xem xét.</p></div></div>}
           <div className={`order-chat-tools${requesting ? ' order-chat-tools-expanded' : ''}`}>
           {data.dispute && (
             <section className="order-dispute-card">
@@ -449,25 +454,46 @@ export function OrderChat({
                 void send("request");
               }}
             >
-              <div className="order-refund-amount"><span>Số tiền đề nghị hoàn</span><strong>{money(data.refund_amount)}</strong><small>{data.name} · {data.variant_name} · Số lượng: {data.quantity}</small></div>
-              <p className="order-refund-note">Chỉ yêu cầu hoàn sản phẩm này, theo số tiền thực trả sau giảm giá. Khi bên còn lại đồng ý, tiền tự động hoàn vào ví người mua. Yêu cầu chưa xử lý sau 48 giờ sẽ chờ admin; admin cũng có thể can thiệp sớm.</p>
-              <label>
-                Lý do yêu cầu
+              <div className="order-refund-content">
+                <div className="order-refund-overview">
+                  <section className="order-refund-summary" aria-label="Sản phẩm yêu cầu hoàn tiền">
+                    <span className="order-refund-eyebrow">SẢN PHẨM CẦN HỖ TRỢ</span>
+                    <div className="order-refund-product"><span><Package size={22} /></span><div><strong>{data.name}</strong><p>{data.variant_name} · Số lượng: {data.quantity}</p></div></div>
+                    <span className="order-refund-order-number">{data.order_number}</span>
+                    <div className="order-refund-amount"><span>Số tiền đề nghị hoàn</span><strong>{money(data.refund_amount)}</strong><small>Số tiền thực trả cho sản phẩm, sau giảm giá.</small></div>
+                    <div className="order-refund-wallet"><Wallet size={18} /><span>Nhận tiền vào <strong>ví KEYNEST</strong></span></div>
+                  </section>
+                  <section className="order-refund-next" aria-label="Quy trình xử lý">
+                    <h3>Sau khi gửi yêu cầu</h3>
+                    <div><span><MessageCircle size={16} /></span><p><strong>Hai bên cùng xem xét</strong>Người bán nhận lý do của bạn. Tiền hoàn vào ví khi bên còn lại đồng ý.</p></div>
+                    <div><span><Clock3 size={16} /></span><p><strong>Có admin hỗ trợ</strong>Chưa xử lý sau 48 giờ sẽ chờ admin. Admin có thể can thiệp sớm.</p></div>
+                  </section>
+                </div>
+                <section className="order-refund-reason">
+                  <span className="order-refund-eyebrow">NỘI DUNG YÊU CẦU</span>
+                  <h3>Vấn đề bạn đang gặp là gì?</h3>
+                  <p>Mô tả cụ thể để người bán hiểu và xử lý nhanh hơn.</p>
+                  <label htmlFor={refundReasonId}>Lý do yêu cầu <span>Bắt buộc</span></label>
                 <textarea
+                  id={refundReasonId}
+                  aria-describedby={refundHintId}
                   disabled={busy}
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
                   minLength={10}
                   maxLength={2000}
-                  rows={4}
-                  placeholder="Mô tả vấn đề bạn gặp phải và nội dung đã trao đổi với người bán…"
+                  rows={7}
+                  placeholder="Ví dụ: Mã sản phẩm báo đã được sử dụng. Mình đã thử lại theo hướng dẫn nhưng vẫn chưa kích hoạt được…"
                   required
                 />
-                <span className="order-refund-hint"><span>Tối thiểu 10 ký tự</span><span>{reason.length}/2000</span></span>
-              </label>
+                  <div className="order-refund-hint" id={refundHintId}><span>Tối thiểu 10 ký tự</span><span>{reason.length.toLocaleString('vi-VN')}/2.000</span></div>
+                  <div className="order-refund-evidence"><ImagePlus size={18} /><p>Cần thêm minh chứng? Bạn có thể quay lại chat để gửi ảnh hoặc tệp. Bản nháp yêu cầu này vẫn được giữ.</p></div>
+                </section>
+              </div>
               <div className="order-refund-actions">
-                <button type="button" className="button button-outline" disabled={busy} onClick={() => setRequesting(false)}>Quay lại chat</button>
-                <button className="button" disabled={busy || reason.trim().length < 10}>{busy ? 'Đang gửi…' : 'Gửi yêu cầu'}</button>
+                <span><ShieldCheck size={16} />Chỉ áp dụng cho sản phẩm này</span>
+                <button type="button" className="button button-outline" disabled={busy} onClick={() => setRequesting(false)}><ArrowLeft size={16} />Quay lại chat</button>
+                <button className="button" disabled={busy || !live.connected || reason.trim().length < 10}>{busy ? <LoaderCircle size={16} className="order-chat-spinner" /> : <Send size={16} />}{busy ? 'Đang gửi…' : 'Gửi yêu cầu'}</button>
               </div>
             </form>
           )}
@@ -518,7 +544,7 @@ export function OrderChat({
             </form>
           )}
           </div>
-          {!requesting && !readOnly && !data.dispute && data.can_request && <div className="order-chat-help-bar"><span><Headphones size={14} />Có vấn đề với đơn hàng?</span><button type="button" onClick={() => setRequesting(true)}>Yêu cầu hoàn tiền <ChevronDown size={14} /></button></div>}
+          {!requesting && !readOnly && !data.dispute && data.can_request && <div className="order-chat-help-bar"><span><Headphones size={14} />Có vấn đề với đơn hàng?</span><button type="button" onClick={() => { setDetailsOpen(false); setRequesting(true); }}>Yêu cầu hoàn tiền <ChevronDown size={14} /></button></div>}
         </div>
         {detailsOpen && <aside className="order-chat-details" id={detailsId} aria-label="Chi tiết đơn hàng">
           <div className="order-chat-details-heading"><span>THÔNG TIN ĐƠN HÀNG</span><button type="button" className="icon-button" aria-label="Ẩn thông tin đơn hàng" onClick={() => setDetailsOpen(false)}><X size={16} /></button></div>

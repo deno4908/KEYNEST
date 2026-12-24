@@ -1,5 +1,6 @@
 import express from 'express';
 import sharp from 'sharp';
+import busboy from 'busboy';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -12,6 +13,39 @@ const bucket = 'order-chat-attachments';
 const publicFile = ({ id, name, mime, bytes, width, height }) => ({ id, name, mime, bytes, width, height });
 const objectPath = file => `${file.item_id}/${file.id}`;
 const unavailable = () => new AppError('Tệp đính kèm chưa sẵn sàng trên máy chủ. Vui lòng liên hệ hỗ trợ.', 503);
+
+// Bound the entire envelope as well as its single file. Authorization runs
+// before buffering, and malformed/extra parts never reach storage or quota RPCs.
+export function readChatUpload(body, contentType, legacyName) {
+  if (/^application\/octet-stream(?:;|$)/i.test(contentType || '')) return Promise.resolve({ buffer: body, name: legacyName });
+  if (!/^multipart\/form-data(?:;|$)/i.test(contentType || '')) throw new AppError('Định dạng gửi tệp không được hỗ trợ.', 415);
+  return new Promise((resolve, reject) => {
+    let parser;
+    try {
+      parser = busboy({ headers: { 'content-type': contentType }, defParamCharset: 'utf8', preservePath: true,
+        limits: { files: 1, fields: 0, parts: 2, fileSize: CHAT_FILE_LIMIT + 1, fieldNameSize: 32 } });
+    } catch { reject(new AppError('Dữ liệu gửi tệp không hợp lệ.')); return; }
+    let file, failure;
+    const invalid = () => { failure ||= new AppError('Chỉ gửi một tệp đính kèm trong mỗi lần tải.'); };
+    parser.on('file', (field, stream, info) => {
+      if (field !== 'file' || file || !info.filename) invalid();
+      const chunks = [];
+      let length = 0;
+      stream.on('data', chunk => {
+        length += chunk.length;
+        if (length > CHAT_FILE_LIMIT) failure = new AppError('Mỗi tệp không được vượt quá 8 MB.', 413);
+        if (!failure) chunks.push(chunk);
+      });
+      stream.on('limit', () => { failure = new AppError('Mỗi tệp không được vượt quá 8 MB.', 413); });
+      stream.on('error', () => { failure ||= new AppError('Dữ liệu gửi tệp không hợp lệ.'); });
+      stream.on('end', () => { file = { buffer: Buffer.concat(chunks), name: encodeURIComponent(info.filename) }; });
+    });
+    for (const event of ['field', 'filesLimit', 'fieldsLimit', 'partsLimit']) parser.on(event, invalid);
+    parser.on('error', () => { failure ||= new AppError('Dữ liệu gửi tệp không hợp lệ.'); });
+    parser.on('close', () => failure || !file ? reject(failure || new AppError('Chọn một tệp để gửi.')) : resolve(file));
+    parser.end(Buffer.isBuffer(body) ? body : Buffer.alloc(0));
+  });
+}
 
 export async function prepareChatFile(input, encodedName) {
   let name;
@@ -105,8 +139,9 @@ export function chatAttachmentsRouter({ store, mode, auth, limiter }) {
   const path = '/order-chat/:item/attachments/:file';
   router.post(path, auth, ids, limiter(12, 60000, 'chat-file-upload'),
     async (req, res, next) => { await authorize(req.user.id, req.chatItem, true); next(); },
-    express.raw({ type: 'application/octet-stream', limit: CHAT_FILE_LIMIT, inflate: false }), async (req, res) => {
-      const { buffer, metadata } = await prepareChatFile(req.body, req.get('x-file-name'));
+    express.raw({ type: ['application/octet-stream', 'multipart/form-data'], limit: CHAT_FILE_LIMIT + 16384, inflate: false }), async (req, res) => {
+      const upload = await readChatUpload(req.body, req.get('content-type'), req.get('x-file-name'));
+      const { buffer, metadata } = await prepareChatFile(upload.buffer, upload.name);
       await prune();
       const file = await reserve(req.user.id, req.chatItem, req.chatFile, metadata);
       if (!file.ready) {

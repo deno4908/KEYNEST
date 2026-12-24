@@ -83,7 +83,9 @@ test('buyer and seller chat over the real WebSocket proxy without polling and re
     await buyerDialog.getByLabel('Chọn ảnh đính kèm', { exact: true }).setInputFiles({ name: 'Ảnh sản phẩm.png', mimeType: 'image/png', buffer: png });
     await buyerDialog.getByLabel('Chọn tệp đính kèm', { exact: true }).setInputFiles({ name: 'huong-dan.txt', mimeType: 'text/plain', buffer: Buffer.from('Tài liệu trao đổi về đơn hàng.') });
     await expect(buyerDialog.getByLabel('Tệp chờ gửi')).toContainText('Ảnh sản phẩm.png');
+    const uploadRequest = page.waitForRequest(request => request.method() === 'POST' && /\/api\/order-chat\/[^/]+\/attachments\//.test(request.url()));
     await buyerDialog.getByRole('button', { name: 'Gửi tin nhắn', exact: true }).click();
+    expect((await uploadRequest).headers()['content-type']).toMatch(/^multipart\/form-data; boundary=/);
     await expect(buyerDialog.getByLabel('Tệp chờ gửi', { exact: true })).toHaveCount(0, { timeout: 30000 });
     await expect(sellerDialog.getByRole('log')).toContainText('Ảnh sản phẩm.webp');
     await expect(sellerDialog.getByRole('log').getByRole('img', { name: 'Ảnh sản phẩm.webp', exact: true })).toBeVisible();

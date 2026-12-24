@@ -69,6 +69,8 @@ test('order chat shows order context, searches history and sends a composed draf
   await page.setViewportSize({ width: 1440, height: 1000 });
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   const { dialog, commands } = await openChat(page);
+  await expect(dialog.getByRole('complementary')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Thông tin đơn hàng', exact: true }).click();
   const details = dialog.getByRole('complementary', { name: 'Chi tiết đơn hàng' });
   await expect(details).toContainText('KN-C64F81608703');
   await expect(details).toContainText('Steam · Global');
@@ -93,6 +95,7 @@ test('order chat shows order context, searches history and sends a composed draf
   await expect(dialog).toBeVisible();
   const draft = dialog.getByRole('textbox', { name: 'Tin nhắn', exact: true });
   await draft.fill('Mình đã nhận được sản phẩm.');
+  await dialog.getByRole('button', { name: 'Gợi ý tin nhắn', exact: true }).click();
   await dialog.getByRole('button', { name: 'Hướng dẫn sử dụng', exact: true }).click();
   await expect(draft).toHaveValue('Mình đã nhận được sản phẩm.\nShop hướng dẫn mình cách sử dụng sản phẩm này nhé.');
   await dialog.getByRole('button', { name: 'Chọn biểu cảm', exact: true }).click();
@@ -170,6 +173,67 @@ test('new messages do not pull readers away from history and the latest-message 
   await expect(dialog.locator('.order-chat-jump')).toHaveCount(0);
 });
 
+test('chat gives the reading area most of the dialog before opening optional controls', async ({ browser }) => {
+  for (const [width, height, minimum] of [[1440, 900, .65], [1280, 720, .60], [390, 844, .50], [360, 740, .45]]) {
+    const page = await browser.newPage({ viewport: { width, height } });
+    try {
+      const { dialog } = await openChat(page);
+      await expect(dialog.getByRole('complementary')).toHaveCount(0);
+      await expect(dialog.locator('.order-chat-suggestions')).toHaveCount(0);
+      const modal = (await dialog.boundingBox())!, log = (await dialog.getByRole('log').boundingBox())!;
+      expect(log.height / modal.height).toBeGreaterThanOrEqual(minimum);
+      expect(log.width / modal.width).toBeGreaterThan(.95);
+    } finally { await page.close(); }
+  }
+});
+
+test('refund form separates product and reason, keeps actions reachable and preserves both drafts', async ({ browser }, info) => {
+  for (const [width, height] of [[1366, 768], [390, 844], [360, 640], [844, 390], [768, 1024]]) {
+    const page = await browser.newPage({ viewport: { width, height } });
+    try {
+      const { dialog, commands } = await openChat(page);
+      const draft = dialog.getByRole('textbox', { name: 'Tin nhắn', exact: true });
+      await draft.fill('Bản nháp chat của tôi');
+      await dialog.getByLabel('Chọn tệp đính kèm', { exact: true }).setInputFiles({ name: 'minh-chung.txt', mimeType: 'text/plain', buffer: Buffer.from('draft evidence') });
+      await dialog.getByRole('button', { name: 'Yêu cầu hoàn tiền', exact: true }).click();
+      const summary = dialog.getByRole('region', { name: 'Sản phẩm yêu cầu hoàn tiền' });
+      await expect(summary).toContainText('KN-C64F81608703');
+      await expect(summary).toContainText('99.000');
+      await expect(summary).not.toContainText('149.000');
+      await expect(summary).toContainText('ví KEYNEST');
+      const reason = dialog.getByRole('textbox', { name: /Lý do yêu cầu/ });
+      const submit = dialog.getByRole('button', { name: 'Gửi yêu cầu', exact: true });
+      const back = dialog.getByRole('button', { name: 'Quay lại chat', exact: true });
+      await expect(submit).toBeDisabled();
+      const modal = (await dialog.boundingBox())!;
+      for (const button of [submit, back]) {
+        const bounds = (await button.boundingBox())!;
+        expect(bounds.height).toBeGreaterThanOrEqual(44);
+        expect(bounds.y + bounds.height).toBeLessThanOrEqual(modal.y + modal.height);
+        expect(bounds.x).toBeGreaterThanOrEqual(modal.x);
+        expect(bounds.x + bounds.width).toBeLessThanOrEqual(modal.x + modal.width);
+      }
+      expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+      await page.screenshot({ path: info.outputPath(`refund-${width}x${height}.png`) });
+      await reason.fill('Quá ngắn');
+      await expect(submit).toBeDisabled();
+      await reason.fill('Mã kích hoạt không sử dụng được, mình đã thử lại theo hướng dẫn.');
+      await expect(submit).toBeEnabled();
+      if (width <= 600) await expect(reason).toHaveCSS('font-size', '16px');
+      await page.screenshot({ path: info.outputPath(`refund-reason-${width}x${height}.png`) });
+      await back.click();
+      await expect(draft).toHaveValue('Bản nháp chat của tôi');
+      await expect(dialog.getByLabel('Tệp chờ gửi', { exact: true })).toContainText('minh-chung.txt');
+      await dialog.getByRole('button', { name: 'Yêu cầu hoàn tiền', exact: true }).click();
+      await expect(reason).toHaveValue('Mã kích hoạt không sử dụng được, mình đã thử lại theo hướng dẫn.');
+      await submit.click();
+      await expect(draft).toHaveValue('Bản nháp chat của tôi');
+      expect(commands).toHaveLength(1);
+      expect(commands[0]).toMatchObject({ action: 'request', body: 'Mã kích hoạt không sử dụng được, mình đã thử lại theo hướng dẫn.' });
+    } finally { await page.close(); }
+  }
+});
+
 test('empty chat offers a draft and refund flow preserves it until the user sends', async ({ page }, info) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const { dialog, commands } = await openChat(page, { messages: [] });
@@ -201,6 +265,7 @@ test('admin preview stays read only and seller suggestions match the seller role
   await dialog.getByRole('button', { name: 'Đóng', exact: true }).click();
   await page.unrouteAll({ behavior: 'wait' });
   const seller = await openChat(page, { seller: true });
+  await seller.dialog.getByRole('button', { name: 'Gợi ý tin nhắn', exact: true }).click();
   await seller.dialog.getByRole('button', { name: 'Xác nhận đơn', exact: true }).click();
   await expect(seller.dialog.getByRole('textbox', { name: 'Tin nhắn', exact: true })).toHaveValue(/Mình đã nhận được đơn hàng/);
 });
@@ -223,9 +288,11 @@ test('chat composer separates controls and keeps image/file drafts usable on mob
       await dialog.getByLabel('Chọn tệp đính kèm', { exact: true }).setInputFiles({ name: 'tai-lieu.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7\nexample') });
       await expect(dialog.getByLabel('Tệp chờ gửi', { exact: true }).getByRole('img', { name: 'Xem trước anh.png', exact: true })).toBeVisible();
       await draft.fill('Mô tả kèm ảnh và tài liệu.\n'.repeat(5));
+      if (height >= 560) await dialog.getByRole('button', { name: 'Gợi ý tin nhắn', exact: true }).click();
       const composer = (await dialog.locator('.order-chat-composer').boundingBox())!;
       const footer = (await dialog.locator('.order-chat-composer-footer').boundingBox())!;
-      expect(footer.y - composer.y - composer.height).toBeGreaterThanOrEqual(height < 560 ? 8 : 12);
+      if (width >= 900) expect(footer.x - composer.x - composer.width).toBeGreaterThanOrEqual(12);
+      else expect(footer.y - composer.y - composer.height).toBeGreaterThanOrEqual(height < 560 ? 8 : 12);
       if (height >= 560) {
         const chips = (await dialog.locator('.order-chat-suggestions').boundingBox())!;
         const files = (await dialog.locator('.order-chat-draft-files').boundingBox())!;

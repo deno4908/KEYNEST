@@ -70,7 +70,7 @@ export async function api<T>(
   let actionProof: string | null = null;
   const send = async () => {
     const headers = new Headers(options.headers);
-    if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+    if (!headers.has('Content-Type') && !(options.body instanceof FormData)) headers.set('Content-Type', 'application/json');
     headers.set('X-App-Request', 'keynest');
     if (actionProof) headers.set('X-Action-Proof', actionProof);
     if (accessToken && !recovery) headers.set('Authorization', `Bearer ${accessToken}`);

@@ -140,6 +140,23 @@ test('frontend renews expired access once and preserves request body/idempotency
   assert.equal(refreshes, 2);
 });
 
+test('multipart uploads leave the boundary to fetch and preserve the same file through access refresh', async t => {
+  let refreshes = 0, uploads = 0;
+  const form = new FormData(); form.append('file', new Blob(['test file']), 'Ảnh.txt');
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url === '/api/auth/refresh') return response({}, 200, ++refreshes === 1 ? 'expired' : 'renewed');
+    assert.equal(options.headers.has('Content-Type'), false);
+    assert.equal(options.headers.get('X-App-Request'), 'keynest');
+    assert.equal(options.body, form);
+    assert.equal(await options.body.get('file').text(), 'test file');
+    uploads++;
+    return options.headers.get('Authorization') === 'Bearer expired' ? response({ code: 'AUTH_REQUIRED' }, 401) : response({ ok: true });
+  });
+  const { api } = await client();
+  assert.deepEqual(await api('/order-chat/item/attachments/file', { method: 'POST', body: form }), { ok: true });
+  assert.equal(uploads, 2); assert.equal(refreshes, 2);
+});
+
 test('frontend accepts elevated token, clears it on logout and does not retry business errors', async t => {
   let refreshes = 0;
   t.mock.method(globalThis, 'fetch', async (url, options) => {
