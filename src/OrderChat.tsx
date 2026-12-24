@@ -3,7 +3,7 @@ import type { CSSProperties } from 'react';
 import { createPortal } from "react-dom";
 import { api, date, money, post, statuses } from "./api";
 import { Modal, useStore } from "./App";
-import { ArrowDown, ArrowLeft, ArrowRight, Check, ChevronDown, Clock3, Copy, FileText, Headphones, ImagePlus, Info, LoaderCircle, MessageCircle, Package, Paperclip, RotateCcw, Search, Send, ShieldCheck, Smile, Sparkles, Wallet, X } from 'lucide-react';
+import { ArrowDown, ArrowLeft, Check, ChevronDown, Clock3, Copy, FileText, Headphones, ImagePlus, Info, LoaderCircle, MessageCircle, Package, Paperclip, RotateCcw, Search, Send, ShieldCheck, Smile, Sparkles, Wallet, X } from 'lucide-react';
 import './order-chat.css';
 import { useChatLive } from "./useChatLive";
 import { ChatAttachment } from './ChatAttachment';
@@ -78,9 +78,8 @@ export function OrderChatButton({
         aria-expanded={open}
         onClick={() => setOpen(true)}
       >
-        <span className="order-chat-trigger-icon" aria-hidden="true"><MessageCircle size={18} /></span>
-        <span className="order-chat-trigger-copy"><strong>{label}</strong><small aria-hidden="true">Trao đổi về sản phẩm này</small></span>
-        <ArrowRight size={17} className="order-chat-trigger-arrow" aria-hidden="true" />
+        <MessageCircle size={17} strokeWidth={1.7} aria-hidden="true" />
+        <span>{label}</span>
       </button>
       {open &&
         createPortal(

@@ -319,11 +319,11 @@ test('admin preview stays read only and seller suggestions match the seller role
   await expect(seller.dialog.getByRole('textbox', { name: 'Tin nhắn', exact: true })).toHaveValue(/Mình đã nhận được đơn hàng/);
 });
 
-test('order chat trigger keeps space before product details', async ({ page }) => {
+test('order chat action and product heading leave space before delivered codes', async ({ page }) => {
   const css = ['styles', 'dark', 'orders', 'order-chat'].map(name => readFileSync(`src/${name}.css`, 'utf8')).join('\n');
-  await page.setContent(`<style>${css}</style><div class="order-detail-page"><div class="order-delivery-item"><button class="button order-chat-trigger">Chat</button><div class="order-delivery-label">Product details</div></div></div>`);
-  const button = (await page.getByRole('button').boundingBox())!, details = (await page.locator('.order-delivery-label').boundingBox())!;
-  expect(details.y - button.y - button.height).toBeGreaterThanOrEqual(16);
+  await page.setContent(`<style>${css}</style><div class="order-detail-page"><div class="order-delivery-item"><div class="order-delivery-heading"><div class="order-delivery-label">Product details</div><button class="button order-chat-trigger">Chat</button></div><div class="delivered-key">Delivery code</div></div></div>`);
+  const heading = (await page.locator('.order-delivery-heading').boundingBox())!, code = (await page.locator('.delivered-key').boundingBox())!;
+  expect(code.y - heading.y - heading.height).toBeGreaterThanOrEqual(16);
 });
 
 test('chat composer separates controls and keeps image/file drafts usable on mobile and short screens', async ({ browser }, info) => {
