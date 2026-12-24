@@ -29,6 +29,8 @@ async function openChat(page: Page, options: { messages?: Message[]; readOnly?: 
     name: 'Random Steam Game Code', seller_name: 'Deno12345', order_number: 'KN-C64F81608703', order_status: 'completed',
     order_total: 149000, refund_amount: 99000, quantity: 1, variant_name: 'Steam · Global', can_request: !options.readOnly,
     can_message: !options.readOnly, viewer_role: options.readOnly ? 'admin' : options.seller ? 'seller' : 'customer',
+    can_seller_refund: Boolean(options.seller && !options.readOnly),
+    participants: { customer: { name: 'Minh Anh', avatar_url: '/api/media/chat-buyer.webp' }, seller: { name: 'Deno12345', avatar_url: '/api/media/chat-seller.webp' } },
     dispute: null as null | { status: string; amount: number; reason: string }, messages: options.messages ?? history,
   };
   await page.route('**/api/me', route => route.fulfill({ json: profile }));
@@ -39,6 +41,14 @@ async function openChat(page: Page, options: { messages?: Message[]; readOnly?: 
       order: { number: conversation.order_number, status: 'processing', created_at: now, customer_note: '' } }],
   } }));
   await page.route('**/api/chat/live-ticket', route => route.fulfill({ json: { ticket: 'layout-preview', initial: conversation } }));
+  const avatar = await sharp({ create: { width: 32, height: 32, channels: 3, background: '#c98760' } }).webp().toBuffer();
+  await page.route('**/api/media/chat-*.webp', route => route.fulfill({ contentType: 'image/webp', body: avatar }));
+  const financialCommands: unknown[] = [];
+  await page.route(`**/api/order-chat/${itemId}`, async route => {
+    const input = route.request().postDataJSON(); financialCommands.push(input);
+    conversation = { ...conversation, can_seller_refund: false, dispute: { status: 'refunded', amount: conversation.refund_amount, reason: input.body } };
+    await route.fulfill({ json: conversation });
+  });
   let socket: WebSocketRoute | undefined;
   const commands: { action: string; body: string; request_id?: string }[] = [];
   await page.routeWebSocket('**/api/chat/live', ws => {
@@ -59,7 +69,7 @@ async function openChat(page: Page, options: { messages?: Message[]; readOnly?: 
   await page.getByRole('button', { name: 'Chat', exact: true }).first().click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('status')).toHaveText('Đã kết nối chat trực tiếp');
-  return { dialog, commands, receive(message: Message) {
+  return { dialog, commands, financialCommands, receive(message: Message) {
     conversation = { ...conversation, messages: [...conversation.messages, message] };
     socket!.send(JSON.stringify({ type: 'snapshot', data: conversation }));
   } };
@@ -118,6 +128,45 @@ test('order chat shows order context, searches history and sends a composed draf
   await page.screenshot({ path: info.outputPath('order-chat-desktop.png') });
 });
 
+test('chat uses the participant photos and names for the peer heading and both sides of messages', async ({ page }) => {
+  for (const seller of [false, true]) {
+    const { dialog } = await openChat(page, { seller });
+    await expect(dialog.locator('.order-chat-heading-copy > span')).toHaveText(seller ? 'Minh Anh' : 'Deno12345');
+    await expect(dialog.locator('.order-chat-heading-avatar img')).toHaveAttribute('src', seller ? '/api/media/chat-buyer.webp' : '/api/media/chat-seller.webp');
+    const buyer = dialog.locator('.chat-message').filter({ hasText: history[0].body });
+    const shop = dialog.locator('.chat-message').filter({ hasText: history[1].body });
+    await expect(buyer.locator('.chat-message-content > strong')).toContainText('Minh Anh');
+    await expect(shop.locator('.chat-message-content > strong')).toContainText('Deno12345');
+    await expect(buyer.locator('.chat-message-avatar img')).toHaveAttribute('src', '/api/media/chat-buyer.webp');
+    await expect(shop.locator('.chat-message-avatar img')).toHaveAttribute('src', '/api/media/chat-seller.webp');
+    await dialog.getByRole('button', { name: 'Đóng', exact: true }).click();
+    await page.unrouteAll({ behavior: 'wait' });
+  }
+});
+
+test('seller confirms a direct refund through HTTP while the buyer keeps the request flow', async ({ browser }, info) => {
+  for (const width of [390, 1440]) {
+    const page = await browser.newPage({ viewport: { width, height: 900 } });
+    try {
+      const { dialog, commands, financialCommands } = await openChat(page, { seller: true });
+      await expect(dialog.getByRole('button', { name: 'Yêu cầu hoàn tiền', exact: true })).toHaveCount(0);
+      await dialog.getByRole('button', { name: 'Hoàn tiền cho người mua', exact: true }).click();
+      await expect(dialog.getByRole('heading', { name: /^Hoàn tiền cho người mua/ })).toBeVisible();
+      await expect(dialog.getByText('Số tiền hoàn cho người mua', { exact: true })).toBeVisible();
+      await expect(dialog.getByRole('button', { name: 'Gửi yêu cầu', exact: true })).toHaveCount(0);
+      const confirm = dialog.getByRole('button', { name: 'Xác nhận hoàn tiền', exact: true });
+      await expect(confirm).toBeDisabled();
+      await dialog.getByRole('textbox', { name: 'Lý do hoàn tiền', exact: false }).fill('Shop xác nhận sản phẩm bị lỗi và hoàn lại tiền cho bạn.');
+      await expect(confirm).toBeEnabled();
+      await page.screenshot({ path: info.outputPath(`seller-direct-refund-${width}.png`) });
+      await confirm.click();
+      await expect(dialog.locator('.order-dispute-card')).toContainText('Đã hoàn tiền');
+      expect(financialCommands).toEqual([{ action: 'seller_refund', body: 'Shop xác nhận sản phẩm bị lỗi và hoàn lại tiền cho bạn.' }]);
+      expect(commands).toHaveLength(0);
+    } finally { await page.close(); }
+  }
+});
+
 test('order chat remains usable on mobile, short screens and tablets with long content and expanded order details', async ({ browser }, info) => {
   for (const [width, height] of [[360, 740], [390, 420], [768, 1024], [1440, 900]]) {
     const page = await browser.newPage({ viewport: { width, height } });
@@ -150,7 +199,7 @@ test('order chat remains usable on mobile, short screens and tablets with long c
       await draft.fill('Tin nhắn trên điện thoại');
       await dialog.getByRole('log').evaluate(el => { el.scrollTop = 0; });
       await expect(dialog.getByRole('log')).toContainText('<img src=x onerror="alert(1)">');
-      await expect(dialog.getByRole('log').locator('img,script')).toHaveCount(0);
+      await expect(dialog.getByRole('log').locator('script,img[src="x"],[onerror]')).toHaveCount(0);
       await page.screenshot({ path: info.outputPath(`order-chat-${width}x${height}.png`) });
     } finally { await page.close(); }
   }

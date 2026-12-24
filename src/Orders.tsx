@@ -14,6 +14,8 @@ import {
   Clock3,
   Copy,
   Download,
+  Eye,
+  EyeOff,
   Headphones,
   KeyRound,
   Landmark,
@@ -511,6 +513,7 @@ function OrderDetails({ id }: { id: string }) {
   const { notify, refresh } = useStore();
   const [payment, setPayment] = useState<Payment | null>(null);
   const [copied, setCopied] = useState("");
+  const [revealedKeys, setRevealedKeys] = useState<Record<string, string>>({});
   const [downloading, setDownloading] = useState(false);
   async function downloadContract() {
     if (downloading) return;
@@ -782,15 +785,36 @@ function OrderDetails({ id }: { id: string }) {
                     ))}
                   </div>
                 ) : item.keys.length ? (
-                  item.keys.map((value, n) => (
-                    <div className="delivered-key" key={item.key_ids[n] || n}>
+                  item.keys.map((value, n) => {
+                    const keyId = item.key_ids[n] || `${item.id}-${n}`;
+                    const revealed = revealedKeys[keyId] === value;
+                    const codeId = `delivered-code-${item.id}-${n}`;
+                    return <div className="delivered-key" key={keyId}>
                       <span className="key-number">
                         {String(n + 1).padStart(2, "0")}
                       </span>
-                      <code>{value}</code>
+                      <code id={codeId} className={revealed ? '' : 'is-masked'} aria-hidden={!revealed}>{revealed ? value : '••••••••••••'}</code>
+                      <div className="delivered-key-actions">
                       <button
+                        type="button"
+                        className="icon-button"
+                        aria-label={`${revealed ? 'Ẩn' : 'Hiện'} mã ${n + 1} của ${item.name}`}
+                        aria-pressed={revealed}
+                        aria-controls={codeId}
+                        title={revealed ? 'Ẩn mã sản phẩm' : 'Hiện mã sản phẩm'}
+                        onClick={() => setRevealedKeys(current => {
+                          const next = { ...current };
+                          if (current[keyId] === value) delete next[keyId]; else next[keyId] = value;
+                          return next;
+                        })}
+                      >
+                        {revealed ? <EyeOff size={17} /> : <Eye size={17} />}
+                      </button>
+                      <button
+                        type="button"
                         className="icon-button"
                         aria-label={`Sao chép mã ${n + 1} của ${item.name}`}
+                        title={copied === `${item.id}-${n}` ? 'Đã sao chép mã' : 'Sao chép mã đầy đủ'}
                         onClick={() => copy(value, `${item.id}-${n}`)}
                       >
                         {copied === `${item.id}-${n}` ? (
@@ -799,8 +823,9 @@ function OrderDetails({ id }: { id: string }) {
                           <Copy size={16} />
                         )}
                       </button>
-                    </div>
-                  ))
+                      </div>
+                    </div>;
+                  })
                 ) : (
                   <p className="delivery-waiting">
                     <Clock3 size={17} />
@@ -818,8 +843,7 @@ function OrderDetails({ id }: { id: string }) {
             {order.items.some((i) => (i.delivery === "key" || i.is_preorder) && i.keys.length) && (
               <p className="order-key-note">
                 <ShieldCheck size={14} />
-                Giữ riêng mã và thông tin tài khoản. Nhấn biểu tượng để sao
-                chép.
+                Nhấn biểu tượng mắt để hiện hoặc ẩn mã. Bạn có thể sao chép đầy đủ ngay khi mã đang ẩn.
               </p>
             )}
             <span className="sr-only" role="status">

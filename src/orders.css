@@ -575,10 +575,10 @@
 .order-delivery .delivered-key {
   display: flex;
   align-items: center;
-  gap: 13px;
+  gap: 10px;
   background: #111216;
   border: 1px solid #33353d;
-  border-radius: 6px;
+  border-radius: 10px;
   padding: 9px 10px 9px 13px;
   margin: 7px 0;
   min-width: 0;
@@ -593,18 +593,48 @@
   overflow-wrap: anywhere;
   user-select: all;
 }
+.order-delivery .delivered-key code.is-masked {
+  color: #9a9eab;
+  letter-spacing: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  user-select: none;
+}
+.delivered-key-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
 .key-number {
   color: #656b78;
   font-family: monospace;
   font-size: 10px;
   align-self: start;
-  padding-top: 8px;
+  padding-top: 14px;
 }
 .order-delivery .delivered-key .icon-button {
-  flex: 0 0 32px;
-  width: 32px;
-  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid #343740;
+  border-radius: 9px;
+  background: #1c1e25;
   color: #a7afbf;
+}
+.order-delivery .delivered-key .icon-button:hover,
+.order-delivery .delivered-key .icon-button[aria-pressed="true"] {
+  color: #efbb9a;
+  border-color: #8d674f;
+  background: #b47e5014;
+}
+.order-delivery .delivered-key .icon-button:focus-visible {
+  outline: 2px solid #e9b18c;
+  outline-offset: 3px;
 }
 .order-key-note {
   display: flex;

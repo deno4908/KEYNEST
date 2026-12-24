@@ -25,6 +25,7 @@ import { Badge, Loading, Modal, useStore } from "./App";
 import type { Overview, Product, Variant } from "./types";
 import { BannerManager } from "./Banners";
 import { ImageUpload } from "./ImageUpload";
+import { InventoryButton } from './InventoryView';
 import { CouponManager } from "./AdminCoupons";
 import { AdminOrderList, AdminOrderDialog } from "./AdminOrders";
 import { SupportManager, TicketDialog } from "./AdminSupport";
@@ -1133,6 +1134,7 @@ export function ProductEditor({
                   Nhập mã
                 </button>
               )}
+              {v.delivery === 'key' && <InventoryButton scope={scope} variant={v} />}
             </div>
           ))}
           {variant && (

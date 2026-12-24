@@ -103,6 +103,8 @@ test("customer can register, top up, buy a key and submit a support request", as
   expect(deliveredOrder.items[0].product_slug).toBe("hollow-knight");
   expect(deliveredOrder.items[0].keys).toHaveLength(1);
   expect(deliveredOrder.items[0].keys[0].length).toBeGreaterThan(0);
+  await expect(page.locator(".delivered-key code")).not.toHaveText(deliveredOrder.items[0].keys);
+  await page.getByRole('button', { name: /Hiện mã 1/ }).click();
   await expect(page.locator(".delivered-key code")).toHaveText(
     deliveredOrder.items[0].keys,
   );
@@ -113,6 +115,7 @@ test("customer can register, top up, buy a key and submit a support request", as
   await expect(
     page.getByRole("status").filter({ hasText: "Đã sao chép mã" }),
   ).toHaveCount(1);
+  await page.getByRole('button', { name: /Ẩn mã 1/ }).click();
   await page.screenshot({
     path: ".data/qa/order-detail-desktop.png",
     fullPage: true,

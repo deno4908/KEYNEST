@@ -18,6 +18,7 @@ import {
 import { api, post, money, date, statuses, categories } from "./api";
 import { Loading, Modal, useStore } from "./App";
 import { ProductEditor } from "./Admin";
+import { InventoryButton } from './InventoryView';
 import { ProfileForm, WithdrawalList } from "./Seller";
 import type { Sale, SellerData } from "./Seller";
 import type { Product, Ticket } from "./types";
@@ -669,6 +670,8 @@ export function Seller({ onboarding = false }: { onboarding?: boolean }) {
                         <span className={`seller-stock-badge${!v.unlimited && v.stock <= 5 ? ' is-low' : ''}`}>
                           {v.unlimited ? 'Không giới hạn' : `${v.is_preorder ? 'Còn lượt đặt' : 'Tồn'} ${v.stock}`}
                         </span>
+                        <div className="seller-stock-actions">
+                        {v.delivery === 'key' && <InventoryButton scope="seller" variant={v} />}
                         {v.delivery === "key" && !v.unlimited && (
                           <button
                             className="button button-small button-outline"
@@ -683,6 +686,7 @@ export function Seller({ onboarding = false }: { onboarding?: boolean }) {
                             Nhập mã
                           </button>
                         )}
+                        </div>
                       </div>
                     ))}
                     {!p.variants.length && (

@@ -15,7 +15,8 @@ export function moneyAction(path, body) {
   if (path === '/seller/withdrawals') return 'withdraw';
   if (new RegExp(`^/admin/sellers/withdrawals/${uuid}$`).test(path)) return 'payout';
   if (new RegExp(`^/admin/orders/${uuid}/refund$`).test(path)) return 'refund';
-  if (new RegExp(`^/order-chat/${uuid}$`).test(path) && ['agree', 'refund'].includes(body?.action)) return body.action === 'refund' ? 'item-refund' : 'agree';
+  if (new RegExp(`^/order-chat/${uuid}$`).test(path) && ['agree', 'refund', 'seller_refund'].includes(body?.action))
+    return body.action === 'seller_refund' ? 'seller-item-refund' : body.action === 'refund' ? 'item-refund' : 'agree';
   return null;
 }
 const stable = value => Array.isArray(value) ? `[${value.map(stable).join(',')}]`
@@ -69,9 +70,17 @@ export function createActionVerification({ config, store, makeAuthClient, nonceS
       return { title: 'Xác nhận hoàn tiền đơn hàng', details: [row.number, vnd(remaining), body.method === 'wallet' ? 'Hoàn vào ví người mua' : 'Ghi nhận hoàn tiền bên ngoài'],
         state: { id: row.id, user_id: row.user_id, remaining, method: body.method, status: row.status } };
     }
-    z.object({ action: z.enum(['agree','refund']), body: z.string().max(3000).optional(), request_id: z.uuid().optional() }).strict().parse(body);
-    if (kind === 'item-refund') z.string().trim().min(10).max(2000).parse(body.body);
+    z.object({ action: z.enum(['agree','refund','seller_refund']), body: z.string().max(3000).optional(), request_id: z.uuid().optional() }).strict().parse(body);
+    if (['item-refund','seller-item-refund'].includes(kind)) z.string().trim().min(10).max(2000).parse(body.body);
     const conversation = await sellerConversation(store, req.user.id, id);
+    if (kind === 'seller-item-refund') {
+      if (req.user.role !== 'seller' || conversation.viewer_role !== 'seller' || conversation.can_seller_refund !== true)
+        throw new AppError('Không có quyền hoàn tiền sản phẩm.', 403);
+      return { title: 'Xác nhận hoàn tiền cho người mua', details: [conversation.order_number, conversation.name, vnd(conversation.refund_amount), 'Hoàn ngay vào ví người mua'],
+        state: { item: id, amount: conversation.refund_amount, order: conversation.order_number,
+          hold_until: conversation.seller_hold_until, settled_at: conversation.seller_settled_at,
+          dispute: conversation.dispute ? { requested_by: conversation.dispute.requested_by, created_at: conversation.dispute.created_at, status: conversation.dispute.status } : null } };
+    }
     if (!['open','agreed'].includes(conversation.dispute?.status) ||
         !(kind === 'agree' ? conversation.dispute?.can_agree : conversation.dispute?.can_resolve))
       throw new AppError('Bạn không thể duyệt yêu cầu này.', 403);

@@ -73,7 +73,8 @@ test('real HTTP authentication and bidirectional order/support WebSocket deliver
   const login = email => request('/auth/login', { email, password: email.startsWith('admin@') ? 'Admin123!' : email.startsWith('student@') ? 'Student123!' : 'Seller123!' });
   const buyer = store.db.users.find(user => user.email === 'student@keynest.local');
   const seller = store.register('live-seller@example.test', 'Seller123!', 'Live seller');
-  store.updateProfile(seller.id, { role: 'seller', seller_terms_version: SELLER_TERMS_VERSION });
+  store.updateProfile(seller.id, { role: 'seller', seller_name: 'Current shop', avatar_url: '/api/media/seller.webp', seller_terms_version: SELLER_TERMS_VERSION });
+  store.updateProfile(buyer.id, { name: 'Current buyer', avatar_url: '/api/media/buyer.webp' });
   const outsider = store.register('live-outsider@example.test', 'Seller123!', 'Other customer');
   const buyerSession = await login(buyer.email), sellerSession = await login(seller.email),
     outsiderSession = await login(outsider.email), adminSession = await login('admin@keynest.local');
@@ -105,6 +106,13 @@ test('real HTTP authentication and bidirectional order/support WebSocket deliver
   const buyerStream = await connect(`order:${itemId}`, buyerSession.cookie);
   const sellerStream = await connect(`order:${itemId}`, sellerSession.cookie);
   const otherStream = await connect(`order:${otherItem}`, buyerSession.cookie);
+  await t.test('HTTP and live snapshots use the same current buyer and seller identities', async () => {
+    const expected = { customer: { name: 'Current buyer', avatar_url: '/api/media/buyer.webp' }, seller: { name: 'Current shop', avatar_url: '/api/media/seller.webp' } };
+    assert.deepEqual(buyerStream.messages[0].data.participants, expected);
+    assert.deepEqual(sellerStream.messages[0].data.participants, expected);
+    assert.deepEqual((await request(`/order-chat/${itemId}`, undefined, sellerSession.cookie)).data.participants, expected);
+    assert.equal(buyerStream.messages[0].data.seller_name, 'Current shop');
+  });
   await t.test('tickets are single-use and upgrades check Origin independently', async () => {
     const ticket = await issue(`order:${itemId}`, buyerSession.cookie);
     const url = `${base.replace('http:', 'ws:')}/api/chat/live`;
@@ -129,7 +137,7 @@ test('real HTTP authentication and bidirectional order/support WebSocket deliver
   });
   await t.test('admin observers stay read-only and malformed commands do not write', async () => {
     const balances = JSON.stringify(store.db.users.map(user => [user.id, user.balance]));
-    for (const action of ['agree', 'refund']) {
+    for (const action of ['agree', 'refund', 'seller_refund']) {
       const blocked = await connect(`order:${itemId}`, buyerSession.cookie);
       assert.equal((await blocked.send({ action, body: 'Must use the protected HTTP transaction flow' })).status, 403);
     }

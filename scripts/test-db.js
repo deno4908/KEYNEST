@@ -14,6 +14,7 @@ import { testIpAccessDb } from './test-ip-access-db.js';
 import { testLogoutDb } from './test-logout-db.js';
 import { testCouponIpDb } from './test-coupon-ip-db.js';
 import { testChatAttachmentsDb } from './test-chat-attachments-db.js';
+import { testSellerDirectRefundsDb } from './test-seller-direct-refunds-db.js';
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 const db = new PGlite({ extensions: { pgcrypto } });
@@ -1692,6 +1693,9 @@ try {
   await fails('select complete_item_refund($1,$2,$3)',[privateItem,other,'Cannot call internal refund helper directly']);
   await db.exec('reset role');
   pass('item refunds isolate same-seller products, allocate discount rounding, credit once, escalate after 48h, allow early admin intervention and refund only the remaining order balance');
+  await testSellerDirectRefundsDb(db, { buyer: user, seller: sid, admin: other, outsider, variants: [sellerVariant, secondVariant],
+    createOrder: items => scalar('select create_order($1,$2,$3)', [user, JSON.stringify({ ...sellerPayload, items }), randomUUID()]) });
+  pass('seller refunds credit the buyer immediately and once, preserve discount allocation and sibling products, enforce ownership, hold deadlines, suspension, unpaid/settled states and admin decisions');
   for(const role of ['anon','authenticated']) {
     await db.exec(`set role ${role}`);
     await fails('select * from seller_chat_messages');

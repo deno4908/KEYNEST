@@ -119,6 +119,7 @@ export async function api<T>(
   if (
     !['GET', 'HEAD', 'OPTIONS'].includes((options.method || 'GET').toUpperCase()) &&
     !/^\/order-chat\/[0-9a-f-]{36}\/attachments\//i.test(path) &&
+    !/^\/(admin|seller)\/variants\/[0-9a-f-]{36}\/inventory\/(shared|[0-9a-f-]{36})\/reveal$/i.test(path) &&
     typeof window !== 'undefined' &&
     typeof CustomEvent !== 'undefined'
   ) {

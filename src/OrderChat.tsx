@@ -3,14 +3,16 @@ import type { CSSProperties } from 'react';
 import { createPortal } from "react-dom";
 import { api, date, money, post, statuses } from "./api";
 import { Modal, useStore } from "./App";
-import { ArrowDown, ArrowLeft, Check, ChevronDown, Clock3, Copy, FileText, Headphones, ImagePlus, Info, LoaderCircle, MessageCircle, Package, Paperclip, RotateCcw, Search, Send, ShieldCheck, Smile, Sparkles, Wallet, X } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowRight, Check, ChevronDown, Clock3, Copy, FileText, Headphones, ImagePlus, Info, LoaderCircle, MessageCircle, Package, Paperclip, RotateCcw, Search, Send, ShieldCheck, Smile, Sparkles, Wallet, X } from 'lucide-react';
 import './order-chat.css';
 import { useChatLive } from "./useChatLive";
 import { ChatAttachment } from './ChatAttachment';
+import { Avatar } from './Avatar';
 import { CHAT_FILE_ACCEPT, CHAT_FILE_COUNT, CHAT_FILE_LIMIT, CHAT_FILE_TYPES, chatFileExtension, chatFileSize } from '../shared/chat-attachments.js';
 import type { ChatAttachment as Attachment } from '../shared/chat-attachments.js';
 
 type DraftFile = { id: string; file: File; preview: string; uploaded?: Attachment };
+type ChatPerson = { name: string; avatar_url?: string | null };
 
 export type SellerDispute = {
   order_id: string;
@@ -37,6 +39,8 @@ type Conversation = {
   quantity: number;
   variant_name: string;
   can_request: boolean;
+  can_seller_refund?: boolean;
+  participants?: { customer: ChatPerson; seller: ChatPerson };
   dispute: SellerDispute | null;
   messages: { id: string; body: string; role: string; created_at: string; attachments?: Attachment[] }[];
 };
@@ -67,10 +71,16 @@ export function OrderChatButton({
   return (
     <>
       <button
-        className="button button-outline button-small order-chat-trigger"
+        type="button"
+        className="button order-chat-trigger"
+        aria-label={label}
+        aria-haspopup="dialog"
+        aria-expanded={open}
         onClick={() => setOpen(true)}
       >
-        {label}
+        <span className="order-chat-trigger-icon" aria-hidden="true"><MessageCircle size={18} /></span>
+        <span className="order-chat-trigger-copy"><strong>{label}</strong><small aria-hidden="true">Trao đổi về sản phẩm này</small></span>
+        <ArrowRight size={17} className="order-chat-trigger-arrow" aria-hidden="true" />
       </button>
       {open &&
         createPortal(
@@ -133,6 +143,9 @@ export function OrderChat({
   const detailsId = useId(), searchId = useId(), emojiId = useId(), composerHintId = useId(), suggestionsId = useId(), refundReasonId = useId(), refundHintId = useId();
   const readOnly = data?.can_message === undefined ? admin || user?.role === 'admin' : !data.can_message;
   const viewerRole = data?.viewer_role || (user?.role === 'seller' ? 'seller' : 'customer');
+  const sellerPerson: ChatPerson = data?.participants?.seller || { name: data?.seller_name || 'Người bán' };
+  const buyerPerson: ChatPerson = data?.participants?.customer || { name: viewerRole === 'customer' ? user?.name || 'Người mua' : 'Người mua', avatar_url: viewerRole === 'customer' ? user?.avatar_url : null };
+  const peer = viewerRole === 'seller' ? buyerPerson : sellerPerson;
   const logRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const followLatest = useRef(true);
@@ -215,7 +228,7 @@ export function OrderChat({
           ...(action === "message" ? { request_id: requestId } : {}),
           ...(attachmentIds.length ? { attachment_ids: attachmentIds } : {}),
         };
-      if (['agree', 'refund'].includes(action)) setData(await post<Conversation>(`/order-chat/${itemId}`, command));
+      if (['agree', 'refund', 'seller_refund'].includes(action)) setData(await post<Conversation>(`/order-chat/${itemId}`, command));
       else await live.send(command);
       if (action === "message") {
         followLatest.current = true;
@@ -292,8 +305,8 @@ export function OrderChat({
       className={`order-chat-modal${requesting ? ' order-chat-refund' : ''}${viewport && viewport.height < 560 ? ' order-chat-compact' : ''}${viewport?.keyboard ? ' order-chat-keyboard-open' : ''}`}
       style={viewport ? { '--order-chat-height': `${viewport.height}px`, '--order-chat-top': `${viewport.top}px` } as CSSProperties : undefined}
       title={<span className="order-chat-heading">
-        <span className="order-chat-heading-icon" aria-hidden="true">{requesting ? <RotateCcw size={23} /> : <MessageCircle size={25} />}</span>
-        <span className="order-chat-heading-copy"><span>{requesting ? 'Yêu cầu hoàn tiền' : readOnly ? 'Theo dõi cuộc trò chuyện' : viewerRole === 'seller' ? 'Chat với người mua' : data?.seller_name || 'Chat với người bán'}</span><small>{requesting ? 'Hỗ trợ xử lý đơn hàng' : 'Trao đổi về sản phẩm và đơn hàng'}</small></span>
+        {requesting ? <span className="order-chat-heading-icon" aria-hidden="true"><RotateCcw size={23} /></span> : <Avatar name={peer.name} url={peer.avatar_url} className="order-chat-heading-icon order-chat-heading-avatar" />}
+        <span className="order-chat-heading-copy"><span>{requesting ? viewerRole === 'seller' ? 'Hoàn tiền cho người mua' : 'Yêu cầu hoàn tiền' : readOnly ? 'Theo dõi cuộc trò chuyện' : peer.name}</span><small>{requesting ? 'Hỗ trợ xử lý đơn hàng' : readOnly ? `${buyerPerson.name} · ${sellerPerson.name}` : `${viewerRole === 'seller' ? 'Người mua' : 'Người bán'} · Trao đổi về đơn hàng`}</small></span>
       </span>}
       close={() => !busy && close()}
     >
@@ -338,13 +351,13 @@ export function OrderChat({
               const previous = visibleMessages[index - 1];
               const newDay = !previous || chatDay.format(new Date(previous.created_at)) !== chatDay.format(new Date(m.created_at));
               const grouped = !newDay && previous.role === m.role && Date.parse(m.created_at) - Date.parse(previous.created_at) < 300000;
-              const sender = own ? 'Bạn' : m.role === 'seller' ? data.seller_name || 'Người bán' : m.role === 'admin' ? 'KEYNEST' : 'Người mua';
+              const author: ChatPerson = m.role === 'seller' ? sellerPerson : m.role === 'customer' ? buyerPerson : { name: 'KEYNEST' };
               return <Fragment key={m.id}>
                 {newDay && <div className="order-chat-day"><span>{dayLabel(m.created_at)}</span></div>}
                 <article className={`chat-message${own ? ' chat-message-own' : ''}${grouped ? ' chat-message-grouped' : ''}`}>
-                  <span className="chat-message-avatar" aria-hidden="true">{m.role === 'seller' ? <Package size={15} /> : m.role === 'admin' ? <ShieldCheck size={15} /> : <MessageCircle size={15} />}</span>
+                  <Avatar name={author.name} url={author.avatar_url} className="chat-message-avatar" />
                   <div className="chat-message-content">
-                    {!grouped && <strong>{sender}{!own && m.role === 'seller' && <span>Người bán</span>}</strong>}
+                    {!grouped && <strong>{author.name}<span>{own ? 'Bạn' : m.role === 'seller' ? 'Người bán' : m.role === 'customer' ? 'Người mua' : 'Quản trị viên'}</span></strong>}
                     {m.body && <p className="seller-preserve">{m.body}</p>}
                     {!!m.attachments?.length && <div className="chat-message-attachments">{m.attachments.map(file => <ChatAttachment key={file.id} itemId={itemId} file={file} onImageLoad={() => { if (followLatest.current) scrollToLatest(); }} />)}</div>}
                     <small><time dateTime={m.created_at} title={date(m.created_at)}>{chatTime.format(new Date(m.created_at))}</time>{own && <span title="Tin nhắn đã được lưu"><Check size={12} />Đã gửi</span>}</small>
@@ -428,12 +441,12 @@ export function OrderChat({
               {data.dispute.resolution && <p>{data.dispute.resolution}</p>}
               {pending && (
                 <p>
-                  Chỉ giữ tiền sản phẩm này. Hai bên đồng ý sẽ hoàn vào ví người mua.
+                  {viewerRole === 'seller' && data.can_seller_refund ? 'Bạn có thể xác nhận hoàn trực tiếp vào ví người mua cho sản phẩm này.' : 'Chỉ giữ tiền sản phẩm này. Hai bên đồng ý sẽ hoàn vào ví người mua.'}
                   {data.dispute.response_due_at && <> Hạn phản hồi: {date(data.dispute.response_due_at)}.</>}
                   {' '}Admin có thể can thiệp sớm; quá 48 giờ chưa xử lý sẽ chờ admin.
                 </p>
               )}
-              {pending &&
+              {pending && viewerRole !== 'seller' &&
                 data.dispute.can_agree &&
                 data.dispute.status === "open" && (
                   <button
@@ -451,7 +464,7 @@ export function OrderChat({
               className="order-refund-form"
               onSubmit={(e) => {
                 e.preventDefault();
-                void send("request");
+                void send(viewerRole === 'seller' ? 'seller_refund' : 'request');
               }}
             >
               <div className="order-refund-content">
@@ -460,20 +473,25 @@ export function OrderChat({
                     <span className="order-refund-eyebrow">SẢN PHẨM CẦN HỖ TRỢ</span>
                     <div className="order-refund-product"><span><Package size={22} /></span><div><strong>{data.name}</strong><p>{data.variant_name} · Số lượng: {data.quantity}</p></div></div>
                     <span className="order-refund-order-number">{data.order_number}</span>
-                    <div className="order-refund-amount"><span>Số tiền đề nghị hoàn</span><strong>{money(data.refund_amount)}</strong><small>Số tiền thực trả cho sản phẩm, sau giảm giá.</small></div>
-                    <div className="order-refund-wallet"><Wallet size={18} /><span>Nhận tiền vào <strong>ví KEYNEST</strong></span></div>
+                    <div className="order-refund-amount"><span>{viewerRole === 'seller' ? 'Số tiền hoàn cho người mua' : 'Số tiền đề nghị hoàn'}</span><strong>{money(data.refund_amount)}</strong><small>Số tiền thực trả cho sản phẩm, sau giảm giá.</small></div>
+                    <div className="order-refund-wallet"><Wallet size={18} /><span>{viewerRole === 'seller' ? 'Hoàn vào ' : 'Nhận tiền vào '}<strong>ví KEYNEST</strong>{viewerRole === 'seller' ? ' của người mua' : ''}</span></div>
                   </section>
                   <section className="order-refund-next" aria-label="Quy trình xử lý">
-                    <h3>Sau khi gửi yêu cầu</h3>
-                    <div><span><MessageCircle size={16} /></span><p><strong>Hai bên cùng xem xét</strong>Người bán nhận lý do của bạn. Tiền hoàn vào ví khi bên còn lại đồng ý.</p></div>
-                    <div><span><Clock3 size={16} /></span><p><strong>Có admin hỗ trợ</strong>Chưa xử lý sau 48 giờ sẽ chờ admin. Admin có thể can thiệp sớm.</p></div>
+                    <h3>{viewerRole === 'seller' ? 'Khi xác nhận hoàn tiền' : 'Sau khi gửi yêu cầu'}</h3>
+                    {viewerRole === 'seller' ? <>
+                      <div><span><ShieldCheck size={16} /></span><p><strong>Xác minh giao dịch</strong>Xác thực bằng Authenticator hoặc mã email của bạn trước khi hoàn tiền.</p></div>
+                      <div><span><Wallet size={16} /></span><p><strong>Hoàn ngay vào ví người mua</strong>Hoàn toàn bộ số tiền thực trả của sản phẩm này, không cần người mua duyệt.</p></div>
+                    </> : <>
+                      <div><span><MessageCircle size={16} /></span><p><strong>Hai bên cùng xem xét</strong>Người bán nhận lý do của bạn. Tiền hoàn vào ví khi bên còn lại đồng ý.</p></div>
+                      <div><span><Clock3 size={16} /></span><p><strong>Có admin hỗ trợ</strong>Chưa xử lý sau 48 giờ sẽ chờ admin. Admin có thể can thiệp sớm.</p></div>
+                    </>}
                   </section>
                 </div>
                 <section className="order-refund-reason">
-                  <span className="order-refund-eyebrow">NỘI DUNG YÊU CẦU</span>
-                  <h3>Vấn đề bạn đang gặp là gì?</h3>
-                  <p>Mô tả cụ thể để người bán hiểu và xử lý nhanh hơn.</p>
-                  <label htmlFor={refundReasonId}>Lý do yêu cầu <span>Bắt buộc</span></label>
+                  <span className="order-refund-eyebrow">{viewerRole === 'seller' ? 'XÁC NHẬN GIAO DỊCH' : 'NỘI DUNG YÊU CẦU'}</span>
+                  <h3>{viewerRole === 'seller' ? 'Hoàn tiền cho sản phẩm này?' : 'Vấn đề bạn đang gặp là gì?'}</h3>
+                  <p>{viewerRole === 'seller' ? 'Số tiền sẽ được cộng ngay vào ví người mua sau khi xác minh. Thao tác này không thể thu hồi.' : 'Mô tả cụ thể để người bán hiểu và xử lý nhanh hơn.'}</p>
+                  <label htmlFor={refundReasonId}>{viewerRole === 'seller' ? 'Lý do hoàn tiền' : 'Lý do yêu cầu'} <span>Bắt buộc</span></label>
                 <textarea
                   id={refundReasonId}
                   aria-describedby={refundHintId}
@@ -483,17 +501,17 @@ export function OrderChat({
                   minLength={10}
                   maxLength={2000}
                   rows={7}
-                  placeholder="Ví dụ: Mã sản phẩm báo đã được sử dụng. Mình đã thử lại theo hướng dẫn nhưng vẫn chưa kích hoạt được…"
+                  placeholder={viewerRole === 'seller' ? 'Mô tả lý do hoàn tiền để người mua nắm rõ, ví dụ: Sản phẩm gặp lỗi và cửa hàng chưa thể thay thế…' : 'Ví dụ: Mã sản phẩm báo đã được sử dụng. Mình đã thử lại theo hướng dẫn nhưng vẫn chưa kích hoạt được…'}
                   required
                 />
                   <div className="order-refund-hint" id={refundHintId}><span>Tối thiểu 10 ký tự</span><span>{reason.length.toLocaleString('vi-VN')}/2.000</span></div>
-                  <div className="order-refund-evidence"><ImagePlus size={18} /><p>Cần thêm minh chứng? Bạn có thể quay lại chat để gửi ảnh hoặc tệp. Bản nháp yêu cầu này vẫn được giữ.</p></div>
+                  <div className="order-refund-evidence"><ImagePlus size={18} /><p>{viewerRole === 'seller' ? 'Người mua sẽ nhận thông báo khi hoàn tiền thành công. Các sản phẩm khác trong đơn giữ nguyên.' : 'Cần thêm minh chứng? Bạn có thể quay lại chat để gửi ảnh hoặc tệp. Bản nháp yêu cầu này vẫn được giữ.'}</p></div>
                 </section>
               </div>
               <div className="order-refund-actions">
                 <span><ShieldCheck size={16} />Chỉ áp dụng cho sản phẩm này</span>
                 <button type="button" className="button button-outline" disabled={busy} onClick={() => setRequesting(false)}><ArrowLeft size={16} />Quay lại chat</button>
-                <button className="button" disabled={busy || !live.connected || reason.trim().length < 10}>{busy ? <LoaderCircle size={16} className="order-chat-spinner" /> : <Send size={16} />}{busy ? 'Đang gửi…' : 'Gửi yêu cầu'}</button>
+                <button className="button" disabled={busy || !live.connected || reason.trim().length < 10}>{busy ? <LoaderCircle size={16} className="order-chat-spinner" /> : viewerRole === 'seller' ? <RotateCcw size={16} /> : <Send size={16} />}{busy ? 'Đang xử lý…' : viewerRole === 'seller' ? 'Xác nhận hoàn tiền' : 'Gửi yêu cầu'}</button>
               </div>
             </form>
           )}
@@ -544,7 +562,7 @@ export function OrderChat({
             </form>
           )}
           </div>
-          {!requesting && !readOnly && !data.dispute && data.can_request && <div className="order-chat-help-bar"><span><Headphones size={14} />Có vấn đề với đơn hàng?</span><button type="button" onClick={() => { setDetailsOpen(false); setRequesting(true); }}>Yêu cầu hoàn tiền <ChevronDown size={14} /></button></div>}
+          {!requesting && !readOnly && (viewerRole === 'seller' ? data.can_seller_refund : !data.dispute && data.can_request) && <div className="order-chat-help-bar"><span><Headphones size={14} />{viewerRole === 'seller' ? 'Xử lý giao dịch' : 'Có vấn đề với đơn hàng?'}</span><button type="button" onClick={() => { setDetailsOpen(false); setRequesting(true); }}>{viewerRole === 'seller' ? 'Hoàn tiền cho người mua' : 'Yêu cầu hoàn tiền'} <ChevronDown size={14} /></button></div>}
         </div>
         {detailsOpen && <aside className="order-chat-details" id={detailsId} aria-label="Chi tiết đơn hàng">
           <div className="order-chat-details-heading"><span>THÔNG TIN ĐƠN HÀNG</span><button type="button" className="icon-button" aria-label="Ẩn thông tin đơn hàng" onClick={() => setDetailsOpen(false)}><X size={16} /></button></div>

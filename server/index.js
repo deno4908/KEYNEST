@@ -6,12 +6,13 @@ import express from "express";
 import { createServer as createHttpServer } from 'node:http';
 import { createChatLive } from './chat-live.js';
 import { chatAttachmentsRouter } from './chat-attachments.js';
-import { sellerConversation, conversationInput } from './seller-conversations.js';
+import { sellerConversation, orderChatConversation, conversationInput } from './seller-conversations.js';
 import helmet from "helmet";
 import cookieParser from "cookie-parser";
 import { createApiLimits } from './rate-limits.js';
 import { z, ZodError } from "zod";
 import { inventoryInput } from './inventory-input.js';
+import { inventoryViewRouter } from './inventory-view.js';
 import { createSecurityCenter } from './security-center.js';
 import { createIpAccess } from './ip-access.js';
 import { applyPasswordPolicy, demoPasswordPolicy, passwordUser } from './password-expiry.js';
@@ -325,7 +326,7 @@ export const chatLive = createChatLive({
     void auth(request, response, error => error ? reject(error) : resolveUser(request.user));
   }),
   async load(topic, user) {
-    if (topic.startsWith('order:')) return sellerConversation(store, user.id, topic.slice(6));
+    if (topic.startsWith('order:')) return orderChatConversation(store, user.id, topic.slice(6));
     if (topic === 'seller-support') {
       if (user.role !== 'seller') throw new AppError('Cần quyền người bán.', 403);
       requireSeller(user);
@@ -336,7 +337,7 @@ export const chatLive = createChatLive({
   async command(topic, user, value) {
     if (topic.startsWith('order:')) {
       const input = conversationInput.parse(value);
-      if (['agree', 'refund'].includes(input.action))
+      if (['agree', 'refund', 'seller_refund'].includes(input.action))
         throw new AppError('Xác nhận hoàn tiền qua giao diện giao dịch để xác minh lại danh tính.', 403);
       await sellerConversation(store, user.id, topic.slice(6), input.action, input.body, input.request_id, input.attachment_ids);
       return;
@@ -364,6 +365,8 @@ app.use('/api', (req, res, next) => {
     // Uploads are private drafts, not conversation changes. Publish only when
     // a message atomically claims its files, rather than refresh every chat.
     if (/^\/order-chat\/[0-9a-f-]{36}\/attachments\/[0-9a-f-]{36}\/?$/i.test(req.path)) return next();
+    // An audited inventory read does not change any conversation.
+    if (/^\/(admin|seller)\/variants\/[0-9a-f-]{36}\/inventory\/(shared|[0-9a-f-]{36})\/reveal\/?$/i.test(req.path)) return next();
     const item = /^\/order-chat\/([0-9a-f-]{36})\/?$/i.exec(req.path)?.[1];
     res.on('finish', () => {
       if (res.statusCode >= 400) return;
@@ -375,6 +378,7 @@ app.use('/api', (req, res, next) => {
 });
 app.use('/api', passwordTransport.middleware.bind(passwordTransport));
 app.use('/api', chatAttachmentsRouter({ store, mode: config.mode, auth, limiter }));
+app.use('/api', inventoryViewRouter({ store, auth, limiter }));
 app.use("/api/auth/mfa", mfaRouter({ config, auth, limiter, setAuth }));
 app.use('/api', categoriesRouter({ categories: categoryStore, auth, admin, limiter, store, publicRead }));
 app.use("/api/auth/admin-otp", adminOtp.router({ auth, limiter }));

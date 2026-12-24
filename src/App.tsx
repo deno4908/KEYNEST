@@ -179,8 +179,9 @@ export function Modal({
   closeRef.current = close;
   const titleId = useId();
   useEffect(() => {
+    const isTopDialog = () => Array.from(document.querySelectorAll('[aria-modal="true"]')).at(-1) === dialogRef.current;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") closeRef.current();
+      if (e.key === "Escape" && isTopDialog()) closeRef.current();
     };
     document.addEventListener("keydown", onKey);
     const previous = document.body.style.overflow;
@@ -202,7 +203,7 @@ export function Modal({
       el?.querySelector<HTMLElement>("[data-initial-focus]") || items()[0]
     )?.focus();
     const trap = (e: KeyboardEvent) => {
-      if (e.key !== "Tab") return;
+      if (e.key !== "Tab" || !isTopDialog()) return;
       const a = items();
       if (!el?.contains(document.activeElement)) {
         e.preventDefault();

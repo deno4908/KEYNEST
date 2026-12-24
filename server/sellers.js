@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { AppError, encrypt } from "./security.js";
 import { requireSeller, releaseSellerFunds } from "./seller-accounting.js";
-import { sellerConversation, conversationInput } from "./seller-conversations.js";
+import { orderChatConversation, conversationInput } from "./seller-conversations.js";
 import { SELLER_TERMS_VERSION, sellerTerms } from "../shared/seller-terms.js";
 import { createSellerNameRequests } from './seller-name-requests.js';
 
@@ -472,7 +472,7 @@ export function sellersRouter({
     limiter(120, 60000, "order-chat-read"),
     async (req, res) =>
       res.json(
-        await sellerConversation(store, req.user.id, uuid.parse(req.params.id)),
+        await orderChatConversation(store, req.user.id, uuid.parse(req.params.id)),
       ),
   );
   router.post(
@@ -482,7 +482,7 @@ export function sellersRouter({
     async (req, res) => {
       const input = conversationInput.parse(req.body);
       res.json(
-        await sellerConversation(
+        await orderChatConversation(
           store,
           req.user.id,
           uuid.parse(req.params.id),

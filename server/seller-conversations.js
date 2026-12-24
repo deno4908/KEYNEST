@@ -3,11 +3,43 @@ import { AppError } from "./security.js";
 import { z } from 'zod';
 
 export const conversationInput = z.object({
-  action: z.enum(['message', 'request', 'agree', 'reject', 'refund']),
+  action: z.enum(['message', 'request', 'agree', 'reject', 'refund', 'seller_refund']),
   body: z.string().trim().max(3000).default(''),
   request_id: z.uuid().optional(),
   attachment_ids: z.array(z.uuid()).max(4).refine(ids => new Set(ids).size === ids.length).default([]),
 }).strict().refine(input => input.action === 'message' || input.attachment_ids.length === 0, { message: 'Chỉ đính kèm tệp vào tin nhắn.' });
+
+// Only decorate a snapshot after the conversation RPC has checked access.
+// Never return the private profile objects or look up participants from input.
+export async function orderChatConversation(store, actor, itemId, ...command) {
+  const conversation = await sellerConversation(store, actor, itemId, ...command);
+  let buyer, seller;
+  try {
+    if (store.db) {
+      const order = store.db.orders.find(row => row.items.some(item => item.id === itemId));
+      buyer = store.db.users.find(row => row.id === order?.user_id);
+      seller = store.db.users.find(row => row.id === order?.items.find(item => item.id === itemId)?.seller_id);
+    } else {
+      const item = await store.query(store.client.from('order_items').select('seller_id,order:orders!inner(user_id)').eq('id', itemId).single());
+      const profiles = await store.query(store.client.from('profiles').select('id,name,seller_name,avatar_url').in('id', [...new Set([item.order.user_id, item.seller_id])]));
+      buyer = profiles.find(row => row.id === item.order.user_id);
+      seller = profiles.find(row => row.id === item.seller_id);
+    }
+  } catch {
+    // Presentation metadata must not turn a committed financial action into
+    // an apparent failure, or substitute the viewer for another participant.
+    console.warn('Chat participant details unavailable.');
+  }
+  const person = (profile, fallback, isSeller = false) => ({
+    name: (isSeller ? profile?.seller_name : '') || profile?.name || fallback,
+    avatar_url: profile?.avatar_url || null,
+  });
+  const participants = {
+    customer: person(buyer, 'Người mua'),
+    seller: person(seller, conversation.seller_name || 'Người bán', true),
+  };
+  return { ...conversation, seller_name: participants.seller.name, participants };
+}
 
 export function itemPaidAmount(order, itemId) {
   let cumulative = 0n;
@@ -47,17 +79,20 @@ export async function sellerConversation(
   requestId = null,
   attachmentIds = [],
 ) {
-  if (!store.db)
-    return store.query(
-      store.client.rpc("seller_conversation", {
+  if (!store.db) {
+    const result = await store.client.rpc(action === 'seller_refund' ? 'refund_seller_item' : 'seller_conversation', action === 'seller_refund' ? {
+      p_actor: actor, p_item: itemId, p_reason: body,
+    } : {
         p_actor: actor,
         p_item: itemId,
         p_action: action,
         p_body: body,
         p_request: requestId,
         ...(attachmentIds.length ? { p_attachments: attachmentIds } : {}),
-      }),
-    );
+      });
+    if (action === 'seller_refund' && ['PGRST202', '42883'].includes(result.error?.code)) throw new AppError('Chức năng hoàn tiền chưa sẵn sàng. Vui lòng liên hệ hỗ trợ.', 503);
+    return store.query(Promise.resolve(result));
+  }
   const db = store.db;
   db.seller_chat_messages ||= [];
   db.seller_disputes ||= [];
@@ -134,6 +169,19 @@ export async function sellerConversation(
         created_at: new Date().toISOString(),
       });
     }
+  } else if (action === 'seller_refund') {
+    if (actor !== item.seller_id || actor === order.user_id || user.role !== 'seller') throw new AppError('Không có quyền hoàn tiền sản phẩm.', 403);
+    if (!canRequest || (dispute && !['open', 'agreed'].includes(dispute.status))) throw new AppError('Sản phẩm không thể hoàn tiền hoặc đã hoàn trước đó.', 409);
+    if (body.trim().length < 10 || body.length > 2000) throw new AppError('Nhập lý do xử lý từ 10 đến 2000 ký tự.');
+    if (!dispute) {
+      const now = new Date().toISOString(), ticketId = randomUUID();
+      db.tickets.push({ id: ticketId, user_id: order.user_id, order_id: order.id, refund_item_id: item.id, kind: 'warranty',
+        subject: `Người bán hoàn tiền · ${item.name} · ${order.number}`, message: body.trim(), reply: '', status: 'open', messages: [], created_at: now, updated_at: now });
+      dispute = { order_id: order.id, item_id: item.id, requested_by: actor, seller_id: actor, ticket_id: ticketId,
+        reason: body.trim(), amount: itemPaidAmount(order, item.id), status: 'open', created_at: now };
+      db.seller_disputes.push(dispute);
+    }
+    refundItem(store, order, item, dispute, actor, body.trim());
   } else if (action === "request") {
     if (!canRequest || dispute || body.trim().length < 10 || body.length > 2000)
       throw new AppError(
@@ -242,6 +290,7 @@ export async function sellerConversation(
     seller_hold_until: deadline,
     seller_settled_at: item.seller_settled_at,
     can_request: canRequest && !dispute,
+    can_seller_refund: canRequest && actor === item.seller_id && actor !== order.user_id && user.role === 'seller' && (!dispute || ['open', 'agreed'].includes(dispute.status)),
     can_message: actor === order.user_id || (actor === item.seller_id && user.role !== 'admin'),
     viewer_role: actor === order.user_id ? 'customer' : user.role === 'admin' ? 'admin' : 'seller',
     dispute: dispute

@@ -126,6 +126,7 @@ test('encoded/case/trailing-slash routes still require proof; unconfirmed email 
   assert.equal(moneyAction(`/ADMIN/ORDERS/%31${id.slice(1)}/REFUND/`, {}), 'refund');
   assert.equal(moneyAction(`/order-chat/${id}`, { action: 'agree' }), 'agree');
   assert.equal(moneyAction(`/order-chat/${id}`, { action: 'refund' }), 'item-refund');
+  assert.equal(moneyAction(`/order-chat/${id}`, { action: 'seller_refund' }), 'seller-item-refund');
   assert.equal(moneyAction(`/order-chat/${id}`, { action: 'message' }), null);
   assert.equal(moneyAction(`/admin/sellers/withdrawals/${id}`, { status: 'paid' }), 'payout');
   const operations = createOperations({ client: { rpc: () => assert.fail('Unconfirmed email reached DB admission') } });
@@ -150,4 +151,32 @@ test('item refund and counterparty agreement use their own permissions and bind 
   const next = await f.start(path, refund, admin), grant = await f.verify(next.challenge, path, refund, admin);
   assert.equal((await f.request(path, refund, { ...admin, 'X-Action-Proof': grant })).status,200);
   assert.equal(f.stats().writes,1);
+});
+
+test('direct seller refunds require verified ownership, bind the amount/reason/session and consume proof once', async t => {
+  const id = randomUUID(), path = `/order-chat/${id}`, body = { action: 'seller_refund', body: 'Seller confirms a faulty delivered product' };
+  const conversation = { item_id: id, name: 'Test item', order_number: 'KN-DIRECT', refund_amount: 50000,
+    viewer_role: 'seller', can_seller_refund: true, dispute: null };
+  const store = { query: async q => q, client: { rpc: async (name, args) => {
+    assert.equal(name, 'seller_conversation'); assert.equal(args.p_action, 'read'); return conversation;
+  } } };
+  const f = await fixture(t, { store });
+  assert.equal((await f.request(path, body)).status, 403);
+  for (const role of ['customer', 'admin']) assert.equal((await f.request('/auth/action-verification/start', { path, body }, { 'X-Fixture-Role': role })).status, 403);
+  for (const field of ['can_seller_refund', 'viewer_role']) {
+    const original = conversation[field]; conversation[field] = field === 'viewer_role' ? 'customer' : false;
+    assert.equal((await f.request('/auth/action-verification/start', { path, body })).status, 403); conversation[field] = original;
+  }
+  const pending = await f.start(path, body), proof = await f.verify(pending.challenge, path, body);
+  assert.match(pending.title, /hoàn tiền cho người mua/); assert.match(pending.details.join(' '), /50[.,]000/);
+  assert.equal((await f.request(path, { ...body, body: 'Changed refund reason after confirmation' }, { 'X-Action-Proof': proof })).status, 403);
+  assert.equal((await f.request(path, body, { 'X-Action-Proof': proof, 'X-Fixture-Session': randomUUID() })).status, 403);
+  conversation.refund_amount++;
+  assert.equal((await f.request(path, body, { 'X-Action-Proof': proof })).status, 403);
+  conversation.refund_amount--;
+  conversation.can_seller_refund = false;
+  assert.equal((await f.request(path, body, { 'X-Action-Proof': proof })).status, 403);
+  conversation.can_seller_refund = true;
+  const results = await Promise.all([f.request(path, body, { 'X-Action-Proof': proof }), f.request(path, body, { 'X-Action-Proof': proof })]);
+  assert.deepEqual(results.map(r => r.status).sort(), [200, 403]); assert.equal(f.stats().writes, 1);
 });
