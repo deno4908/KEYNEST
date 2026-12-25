@@ -355,6 +355,7 @@ export function OrderChat({
         {!live.connected && <button type="button" className="icon-button order-chat-reconnect" aria-label="Kết nối lại chat" title="Kết nối lại chat" onClick={live.reconnect}><RotateCcw size={17} /></button>}
         <button type="button" className={`icon-button${searchOpen ? ' is-active' : ''}`} disabled={!data} aria-label="Tìm tin nhắn" title="Tìm tin nhắn" aria-expanded={searchOpen} aria-controls={searchId} onClick={() => { setSearchOpen(!searchOpen); setQuery(''); }}><Search size={18} /></button>
         {kind === 'order' && <button type="button" className={`icon-button${detailsOpen ? ' is-active' : ''}`} disabled={!data} aria-label="Thông tin đơn hàng" title="Thông tin đơn hàng" aria-expanded={detailsOpen} aria-controls={detailsId} onClick={() => setDetailsOpen(!detailsOpen)}><Info size={18} /></button>}
+        <ChatTradeWarning />
       </div>}
       close={() => !busy && close()}
     >
@@ -362,7 +363,6 @@ export function OrderChat({
         <div className="order-chat-intro"><Package size={19} /><div><span>{kind === 'product' ? 'TƯ VẤN TRƯỚC KHI MUA' : 'TRAO ĐỔI VỀ ĐƠN HÀNG'}</span><strong>{data ? kind === 'product' ? data.name : `${data.order_number} · ${data.name}` : 'Đang tải cuộc trò chuyện…'}</strong></div></div>
         {data && kind === 'order' && <span className={`order-chat-order-status${data.order_status === 'completed' ? ' is-completed' : ''}`}>{statuses[data.order_status] || data.order_status}</span>}
       </div>
-      <ChatTradeWarning />
       {error && (
         <p className="form-error" role="alert">
           {error}

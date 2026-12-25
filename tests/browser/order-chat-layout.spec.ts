@@ -147,6 +147,40 @@ test('chat uses the participant photos and names for the peer heading and both s
   }
 });
 
+test('payment reminder stays in the header, opens without shrinking the thread and closes without closing chat', async ({ browser }, info) => {
+  for (const width of [1440, 390, 360]) {
+    const page = await browser.newPage({ viewport: { width, height: 900 } });
+    try {
+      const { dialog } = await openChat(page);
+      const reminder = dialog.getByRole('note');
+      const trigger = reminder.locator('summary');
+      const explanation = reminder.locator('.chat-trade-popover');
+      const height = await dialog.getByRole('log').evaluate(el => el.clientHeight);
+      await expect(explanation).not.toBeVisible();
+      await trigger.click();
+      await expect(explanation).toContainText('Giao dịch riêng không được ghi nhận');
+      expect(await dialog.getByRole('log').evaluate(el => el.clientHeight)).toBe(height);
+      const frame = (await dialog.boundingBox())!, popup = (await explanation.boundingBox())!;
+      expect(popup.x).toBeGreaterThanOrEqual(frame.x);
+      expect(popup.x + popup.width).toBeLessThanOrEqual(frame.x + frame.width);
+      if (width < 600) {
+        expect((await trigger.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        expect((await trigger.boundingBox())!.width).toBeGreaterThanOrEqual(44);
+      }
+      await page.screenshot({ path: info.outputPath(`payment-note-${width}.png`) });
+      await trigger.press('Escape');
+      await expect(explanation).not.toBeVisible();
+      await expect(dialog).toBeVisible();
+      await trigger.click();
+      await explanation.getByRole('button', { name: 'Đóng lưu ý thanh toán' }).click();
+      await expect(explanation).not.toBeVisible();
+      await trigger.click();
+      await dialog.getByRole('textbox', { name: 'Tin nhắn', exact: true }).click();
+      await expect(explanation).not.toBeVisible();
+    } finally { await page.close(); }
+  }
+});
+
 test('seller confirms a direct refund through HTTP while the buyer keeps the request flow', async ({ browser }, info) => {
   for (const width of [390, 1440]) {
     const page = await browser.newPage({ viewport: { width, height: 900 } });

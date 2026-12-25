@@ -1,4 +1,5 @@
 import { OrderChatButton } from './OrderChat';
+import { SecretValue } from './SecretValue';
 import { PreorderNote } from './PreorderNote';
 import { FormCaptcha, useFormCaptcha } from './FormCaptcha';
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -795,7 +796,7 @@ function OrderDetails({ id }: { id: string }) {
                       <span className="key-number">
                         {String(n + 1).padStart(2, "0")}
                       </span>
-                      <code id={codeId} className={revealed ? '' : 'is-masked'} aria-hidden={!revealed}>{revealed ? value : '••••••••••••'}</code>
+                      <code id={codeId} className={revealed ? '' : 'is-masked'} aria-hidden={!revealed}><SecretValue visible={revealed} value={value} /></code>
                       <div className="delivered-key-actions">
                       <button
                         type="button"

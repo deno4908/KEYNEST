@@ -44,12 +44,15 @@ test('delivery codes toggle individually and copy the complete value while maske
   expect(await show.getAttribute('aria-controls')).toBe(await codes.first().getAttribute('id'));
   await show.click();
   await expect(codes.first()).toHaveText(keys[0]);
+  expect(await codes.first().locator('.secret-value').evaluate(el => el.getAnimations().some(animation => Number(animation.effect?.getTiming().duration) > 0))).toBe(true);
   await expect(codes.nth(1)).toHaveText(/^•+$/);
   await expect(codes.nth(2)).toHaveText(/^•+$/);
   const hide = page.getByRole('button', { name: `Ẩn mã 1 của ${items[0].name}`, exact: true });
   await expect(hide).toHaveAttribute('aria-pressed', 'true');
   await hide.press('Enter');
   await expect(codes.first()).toHaveText(/^•+$/);
+  expect(await codes.first().locator('.secret-value').evaluate(el => el.getAnimations().some(animation => Number(animation.effect?.getTiming().duration) > 0))).toBe(true);
+  expect(await page.locator('.order-delivery').evaluate(el => el.outerHTML)).not.toContain(keys[0]);
   for (const [index, item] of [[0, items[0]], [2, items[1]]] as const) {
     await page.getByRole('button', { name: `Sao chép mã 1 của ${item.name}`, exact: true }).click();
     // Windows clipboard represents line endings as CRLF, preserving content.
@@ -60,6 +63,19 @@ test('delivery codes toggle individually and copy the complete value while maske
   await page.reload();
   await expect(codes).toHaveCount(3);
   for (let index = 0; index < keys.length; index++) await expect(codes.nth(index)).toHaveText(/^•+$/);
+});
+
+test('reduced motion disables key transitions without changing reveal, masking or plaintext removal', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const { items, keys } = await openDeliveredOrder(page);
+  const value = page.locator('.delivered-key code').first();
+  await page.getByRole('button', { name: `Hiện mã 1 của ${items[0].name}`, exact: true }).click();
+  await expect(value).toHaveText(keys[0]);
+  await expect(value.locator('.secret-value')).toHaveCSS('animation-name', 'none');
+  await page.getByRole('button', { name: `Ẩn mã 1 của ${items[0].name}`, exact: true }).click();
+  await expect(value).toHaveText(/^•+$/);
+  await expect(value.locator('.secret-value')).toHaveCSS('animation-name', 'none');
+  expect(await page.locator('.order-delivery').evaluate(el => el.outerHTML)).not.toContain(keys[0]);
 });
 
 test('delivery controls fit phones and desktop, wrap long revealed values and still open seller chat', async ({ page }, info) => {

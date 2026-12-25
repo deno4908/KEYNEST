@@ -52,8 +52,10 @@ test('admin and seller can inspect masked stock, copy full accounts, paginate an
       expect(reveals).toHaveLength(0); expect(await dialog.evaluate(el => el.outerHTML)).not.toContain('DEMO-INVENTORY-ACCOUNT');
       await dialog.getByRole('button', { name: 'Hiện mã 1', exact: true }).click();
       await expect(dialog.locator('code').first()).toHaveText(value);
+      expect(await dialog.locator('code .secret-value').first().evaluate(el => el.getAnimations().some(animation => Number(animation.effect?.getTiming().duration) > 0))).toBe(true);
       await expect(dialog.locator('code').nth(1)).toHaveText(/^[• ]+$/);
       await dialog.getByRole('button', { name: 'Ẩn mã 1', exact: true }).click();
+      expect(await dialog.evaluate(el => el.outerHTML)).not.toContain('DEMO-INVENTORY-ACCOUNT');
       await dialog.getByRole('button', { name: 'Sao chép mã 1', exact: true }).click();
       await expect(dialog.getByRole('status')).toHaveText('Đã sao chép');
       expect((await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, '\n')).toBe(value);

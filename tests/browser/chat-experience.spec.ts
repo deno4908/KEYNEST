@@ -63,6 +63,7 @@ test('new chat popups ignore backlog, merge a source, dismiss without reading an
   const popup = page.locator('.chat-alert');
   await expect(popup).toContainText('Deno Shop');
   await expect(popup).toContainText('Shop vừa có sản phẩm phù hợp với bạn');
+  expect(await popup.evaluate(el => el.getAnimations().some(animation => Number(animation.effect?.getTiming().duration) > 0))).toBe(true);
   expect(fixture.receipts).toEqual([]);
   await fixture.incoming('Mình gửi thêm thông tin nhé');
   await expect(popup).toHaveCount(1);
@@ -75,7 +76,17 @@ test('new chat popups ignore backlog, merge a source, dismiss without reading an
   expect((await popup.getByRole('button', { name: 'Ẩn thông báo từ Deno Shop' }).boundingBox())!.width).toBeGreaterThanOrEqual(44);
   await page.screenshot({ path: info.outputPath('chat-popup-mobile.png') });
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await popup.getByRole('button', { name: 'Ẩn thông báo từ Deno Shop' }).click();
+  // Observe the exit before its short timer unmounts the card, even on slow CI.
+  const exit = await popup.evaluate(el => new Promise<{ inert: boolean; animated: boolean }>(resolve => {
+    const observer = new MutationObserver(() => {
+      if (!el.classList.contains('is-leaving')) return;
+      observer.disconnect();
+      resolve({ inert: (el as HTMLElement).inert, animated: getComputedStyle(el).animationName !== 'none' });
+    });
+    observer.observe(el, { attributes: true, attributeFilter: ['class'] });
+    (el.querySelector('.chat-alert-close') as HTMLButtonElement).click();
+  }));
+  expect(exit).toEqual({ inert: true, animated: true });
   await expect(popup).toHaveCount(0);
   expect(fixture.receipts).toEqual([]);
   await fixture.incoming('Bạn cần mình hỗ trợ thêm không?');
@@ -89,6 +100,18 @@ test('new chat popups ignore backlog, merge a source, dismiss without reading an
   await fixture.incoming('Tin đến khi đang xem cuộc trò chuyện');
   await expect(dialog.getByRole('log')).toContainText('Tin đến khi đang xem cuộc trò chuyện');
   await expect(popup).toHaveCount(0);
+});
+
+test('reduced motion shows and dismisses popups without animation or marking messages read', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const fixture = await inboxPage(page);
+  await fixture.incoming('Tin nhắn khi đã bật giảm chuyển động');
+  const popup = page.locator('.chat-alert');
+  await expect(popup).toContainText('Tin nhắn khi đã bật giảm chuyển động');
+  await expect(popup).toHaveCSS('animation-name', 'none');
+  await popup.getByRole('button', { name: 'Ẩn thông báo từ Deno Shop' }).click();
+  await expect(popup).toHaveCount(0);
+  expect(fixture.receipts).toEqual([]);
 });
 
 test('messages uses a desktop conversation pane and a full-screen mobile dialog without overflowing', async ({ browser }, info) => {
@@ -113,11 +136,11 @@ test('messages uses a desktop conversation pane and a full-screen mobile dialog 
       const text = (await frame.getByRole('textbox', { name: 'Tin nhắn', exact: true }).boundingBox())!;
       const log = (await frame.getByRole('log').boundingBox())!;
       const pane = (await frame.boundingBox())!;
-      expect(text.width).toBeGreaterThan(pane.width - 130);
+      expect(text.width).toBeGreaterThan(width >= 1000 ? pane.width * .55 : pane.width - 130);
       expect(text.y).toBeGreaterThan(log.y + log.height);
       if (width >= 1000) {
-        expect(pane.height).toBeGreaterThan(900 * .7);
-        expect(log.height).toBeGreaterThan(900 * .45);
+        expect(pane.height).toBeGreaterThan(900 * .85);
+        expect(log.height).toBeGreaterThan(900 * .64);
         expect(text.y + text.height).toBeLessThan(900);
       }
       await page.screenshot({ path: info.outputPath(`messages-open-${width}.png`) });

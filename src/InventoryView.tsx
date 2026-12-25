@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { ArrowLeft, Check, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, KeyRound, LoaderCircle, LockKeyhole, Package, Plus, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import { api, post } from './api';
 import { Loading, Modal } from './App';
+import { SecretValue } from './SecretValue';
 import './inventory-view.css';
 
 type Entry = { id: string; state: 'available' | 'assigned' | 'shared' };
@@ -115,7 +116,7 @@ function InventoryPage({ path, state, page, changeState, changePage }: {
           const visible = values[entry.id] !== undefined, number = (data.page - 1) * data.page_size + index + 1;
           return <article className="inventory-view-entry" key={entry.id}>
             <div className="inventory-view-entry-meta"><span className="inventory-entry-number"><KeyRound size={14} />Mã {String(number).padStart(2, '0')}</span><span className={`inventory-entry-status is-${entry.state}`}><i />{labels[entry.state]}</span></div>
-            <div className={`inventory-view-entry-content${visible ? ' is-visible' : ''}`}><code className={visible ? '' : 'is-masked'} aria-hidden={!visible}>{visible ? values[entry.id] : '•••• •••• •••• ••••'}</code>
+            <div className={`inventory-view-entry-content${visible ? ' is-visible' : ''}`}><code className={visible ? '' : 'is-masked'} aria-hidden={!visible}><SecretValue visible={visible} value={values[entry.id] ?? ''} mask="•••• •••• •••• ••••" /></code>
               {!visible && <span className="inventory-entry-hidden"><LockKeyhole size={12} />Nội dung đang ẩn</span>}
             </div>
             <div className="inventory-entry-footer"><span>{entry.state === 'shared' ? 'Dùng cho nhiều đơn hàng' : 'Key / thông tin tài khoản'}</span>

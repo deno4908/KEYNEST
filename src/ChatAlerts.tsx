@@ -7,6 +7,27 @@ import { OrderChat } from './OrderChat';
 import { useChatAlerts, type ChatAlert } from './Notifications';
 import './chat-alerts.css';
 
+function ChatAlertPopup({ alert, open, dismiss }: { alert: ChatAlert; open: () => void; dismiss: () => void }) {
+  const [leaving, setLeaving] = useState(false);
+  const exitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (exitTimer.current) clearTimeout(exitTimer.current); }, []);
+  function leave(showChat = false) {
+    if (exitTimer.current) return;
+    if (showChat) open();
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { dismiss(); return; }
+    setLeaving(true);
+    // Keep the card mounted briefly so dismissing it can finish its animation.
+    exitTimer.current = setTimeout(dismiss, 180);
+  }
+  return <article className={`chat-alert${leaving ? ' is-leaving' : ''}`} inert={leaving}>
+    <Avatar name={alert.sender_name} url={alert.sender_avatar} className="chat-alert-avatar" />
+    <div className="chat-alert-copy"><span><MessageCircle size={12} />Tin nhắn mới</span><strong>{alert.sender_name}</strong><p>{alert.preview}</p><small>{alert.context}</small>
+      <button type="button" onClick={() => leave(true)}>Mở trò chuyện<ArrowUpRight size={15} /></button>
+    </div>
+    <button type="button" className="chat-alert-close" aria-label={`Ẩn thông báo từ ${alert.sender_name}`} onClick={() => leave()}><X size={17} /></button>
+  </article>;
+}
+
 export function ChatAlerts() {
   const { user } = useStore();
   const alerts = useChatAlerts();
@@ -41,13 +62,8 @@ export function ChatAlerts() {
   if (!user) return null;
   return <>
     {createPortal(<aside className="chat-alerts" aria-label="Tin nhắn mới" aria-live="polite" aria-relevant="additions">
-      {popups.map(alert => <article className="chat-alert" key={alert.id}>
-        <Avatar name={alert.sender_name} url={alert.sender_avatar} className="chat-alert-avatar" />
-        <div className="chat-alert-copy"><span><MessageCircle size={12} />Tin nhắn mới</span><strong>{alert.sender_name}</strong><p>{alert.preview}</p><small>{alert.context}</small>
-          <button type="button" onClick={() => { setOpened(alert); setPopups(current => current.filter(row => row.id !== alert.id)); }}>Mở trò chuyện<ArrowUpRight size={15} /></button>
-        </div>
-        <button type="button" className="chat-alert-close" aria-label={`Ẩn thông báo từ ${alert.sender_name}`} onClick={() => setPopups(current => current.filter(row => row.id !== alert.id))}><X size={17} /></button>
-      </article>)}
+      {popups.map(alert => <ChatAlertPopup key={alert.id} alert={alert} open={() => setOpened(alert)}
+        dismiss={() => setPopups(current => current.filter(row => row.id !== alert.id))} />)}
     </aside>, document.body)}
     {opened && createPortal(<OrderChat itemId={opened.conversation_id} kind={opened.kind} close={() => setOpened(null)} />, document.body)}
   </>;
