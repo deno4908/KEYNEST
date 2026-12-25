@@ -4,7 +4,7 @@ import { apiBlob } from './api';
 import { chatFileSize } from '../shared/chat-attachments.js';
 import type { ChatAttachment as Attachment } from '../shared/chat-attachments.js';
 
-export function ChatAttachment({ itemId, file, onImageLoad, kind = 'order' }: { itemId: string; file: Attachment; onImageLoad: () => void; kind?: 'order' | 'product' }) {
+export function ChatAttachment({ itemId, file, onImageLoad, kind = 'order' }: { itemId: string; file: Attachment; onImageLoad: () => void; kind?: 'order' | 'product' | 'thread' }) {
   const [preview, setPreview] = useState(''), [error, setError] = useState('');
   const [downloading, setDownloading] = useState(false), [attempt, setAttempt] = useState(0);
   const root = useRef<HTMLDivElement>(null);

@@ -3,6 +3,16 @@ import { AppError } from './security.js';
 // Exact, reviewed business messages only. Do not accept prefixes, substrings,
 // SQL diagnostics, or new P0001 text automatically when migrations change.
 const businessMessages = new Set([
+  'Nguồn cuộc trò chuyện không hợp lệ',
+  'Không có quyền gửi tin nhắn',
+  'Không có quyền xác nhận đã đọc',
+  'Không tìm thấy tệp đính kèm',
+  'Không có quyền gửi tệp',
+  'Đã đạt giới hạn gửi tệp trong 24 giờ',
+  'Chọn sản phẩm và nhập lý do từ 10 đến 2000 ký tự',
+  'Mã xác nhận đã được sử dụng',
+  'Có sản phẩm đã hết bảo hành, đã hoàn, đang có yêu cầu hoặc không thuộc cuộc trò chuyện. Chưa hoàn sản phẩm nào',
+  'Số tiền hoàn không khớp. Chưa hoàn sản phẩm nào',
   'Đã đạt giới hạn cuộc trò chuyện mới trong 24 giờ',
   'Không có quyền gửi tệp trong cuộc trò chuyện',
   'Tệp đính kèm không hợp lệ',

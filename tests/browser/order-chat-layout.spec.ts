@@ -24,6 +24,8 @@ async function openChat(page: Page, options: { messages?: Message[]; readOnly?: 
   await page.route('**/api/categories', route => route.fulfill({ json: [{ id: 'game', name: 'Game key' }] }));
   await page.route('**/api/config', route => route.fulfill({ json: { mode: 'demo' } }));
   const itemId = crypto.randomUUID();
+  // Keep the historical single-item view covered during rolling upgrades.
+  await page.route('**/api/thread-chat', route => route.fulfill({json:{id:itemId,kind:'order'}}));
   const profile = { id: crypto.randomUUID(), name: 'Demo seller', seller_name: 'Deno12345', role: 'seller', balance: 0,
     seller_terms_version: SELLER_TERMS_VERSION, seller_terms_accepted_at: now };
   let conversation = {

@@ -141,8 +141,8 @@ test('real HTTP authentication and bidirectional order/support WebSocket deliver
     await merchant.wait(message => message.type === 'snapshot' && message.data.messages.some(row => row.body === input.body));
     const alert = await sellerInbox.wait(message => message.type === 'snapshot' && message.data.chat_alerts.some(row => row.preview === input.body));
     assert.deepEqual(alert.data.chat_alerts.find(row => row.preview === input.body), {
-      id: `product-chat:${store.db.product_chat_messages.find(row => row.request_id === input.request_id).id}`, kind: 'product', conversation_id: chat,
-      context: product.name, sender_name: buyer.name, sender_avatar: buyer.avatar_url, preview: input.body,
+      id: `product-chat:${store.db.product_chat_messages.find(row => row.request_id === input.request_id).id}`, kind: 'thread', conversation_id: store.db.chat_threads.find(row=>row.buyer_id===buyer.id&&row.seller_id===seller.id).id,
+      context: 'Tư vấn & hỗ trợ đơn hàng', sender_name: buyer.name, sender_avatar: buyer.avatar_url, preview: input.body,
       created_at: store.db.notifications.find(row => row.id === `product-chat:${store.db.product_chat_messages.find(row => row.request_id === input.request_id).id}`).created_at,
     });
     const mid = store.db.product_chat_messages.find(row => row.request_id === input.request_id).id;
@@ -158,7 +158,7 @@ test('real HTTP authentication and bidirectional order/support WebSocket deliver
   await t.test('messages persist, reach both peers with their own permissions and stay in their room', async () => {
     assert.equal((await buyerStream.send(first)).type, 'result');
     const received = await sellerStream.wait(message => message.type === 'snapshot' && message.data.messages.some(row => row.body === first.body));
-    await sellerInbox.wait(message => message.type === 'snapshot' && message.data.chat_alerts.some(row => row.preview === first.body && row.kind === 'order' && row.conversation_id === itemId));
+    await sellerInbox.wait(message => message.type === 'snapshot' && message.data.chat_alerts.some(row => row.preview === first.body && row.kind === 'thread' && row.conversation_id === store.db.chat_threads.find(t=>t.buyer_id===buyer.id&&t.seller_id===seller.id).id));
     assert.ok(outsiderInbox.messages.every(message => message.type !== 'snapshot' || message.data.chat_alerts.length === 0));
     assert.equal(received.data.viewer_role, 'seller');
     assert.equal(buyerStream.messages.at(-2).data.viewer_role, 'customer');
@@ -185,6 +185,28 @@ test('real HTTP authentication and bidirectional order/support WebSocket deliver
     assert.equal((await feed()).data.order_chat_unread[itemId], undefined);
     assert.equal((await feed()).data.unread_count, before - messages.length, 'header count drops by exactly the acknowledged message notifications');
     assert.equal(unrelated.read_at, null, 'an order update for the same order remains unread');
+  });
+  await t.test('one buyer/seller thread shares order and prepurchase history and delivers new messages both ways',async()=>{
+    const opened=await request('/thread-chat',{item_id:itemId},buyerSession.cookie),thread=opened.data.id;
+    assert.equal(opened.data.kind,'thread');
+    assert.equal((await request('/thread-chat',{item_id:otherItem},sellerSession.cookie)).data.id,thread);
+    assert.equal((await request('/thread-chat',{product_id:store.db.products.find(p=>p.slug==='before-purchase').id},buyerSession.cookie)).data.id,thread);
+    assert.equal((await issue(`thread:${thread}`,outsiderSession.cookie)).status,403);
+    const customer=await connect(`thread:${thread}`,buyerSession.cookie),merchant=await connect(`thread:${thread}`,sellerSession.cookie);
+    const initial=snapshot(customer);
+    assert.ok(initial.messages.some(m=>m.kind==='purchase'));assert.ok(initial.messages.some(m=>m.body==='Question without checkout'));
+    assert.ok(initial.messages.some(m=>m.body==='Buyer to seller over WebSocket'));
+    const input={action:'message',body:'Unified buyer message',request_id:randomUUID()};
+    assert.equal((await customer.send(input)).type,'result');
+    await merchant.wait(m=>m.type==='snapshot'&&m.data.messages.some(row=>row.body===input.body));
+    assert.equal((await merchant.send({...input,body:'Unified seller reply',request_id:randomUUID()})).type,'result');
+    await customer.wait(m=>m.type==='snapshot'&&m.data.messages.some(row=>row.body==='Unified seller reply'));
+    await buyerStream.send({...first,body:'Old tab writing to the shared history',request_id:randomUUID()});
+    await merchant.wait(m=>m.type==='snapshot'&&m.data.messages.some(row=>row.body==='Old tab writing to the shared history'));
+    const count=store.db.chat_thread_messages.length;
+    assert.equal((await customer.send({action:'refund',item_ids:[itemId],reason:'Cannot bypass HTTP confirmation',request_id:randomUUID()})).status,400);
+    assert.equal(store.db.chat_thread_messages.length,count);
+    customer.ws.terminate();merchant.ws.terminate();
   });
   await t.test('admin observers stay read-only and malformed commands do not write', async () => {
     const balances = JSON.stringify(store.db.users.map(user => [user.id, user.balance]));

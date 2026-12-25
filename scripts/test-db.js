@@ -17,6 +17,7 @@ import { testChatAttachmentsDb } from './test-chat-attachments-db.js';
 import { testSellerDirectRefundsDb } from './test-seller-direct-refunds-db.js';
 import { testOrderChatReceiptsDb } from './test-order-chat-receipts-db.js';
 import { testProductChatDb } from './test-product-chat-db.js';
+import { testChatThreadsDb } from './test-chat-threads-db.js';
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 const db = new PGlite({ extensions: { pgcrypto } });
@@ -2221,6 +2222,8 @@ try {
     await db.exec('rollback');
     pass('seller names stay unchanged until admin approval; pending requests deduplicate, rejection permits resubmission, direct/legacy writes fail, decisions and notifications are atomic and service-only');
   }
+  await testChatThreadsDb(db);
+  pass('buyer/seller threads unite old histories and private files, create paid-order alerts, preserve exact receipts and refund multiple warranty items atomically with settlement recovery, debt, idempotency and private permissions');
   await testSupportEmailDb(db);
   pass('support alerts target active admins; warranty alerts follow only selected item owners; delivery uses current Auth email, deduplication, fenced leases, retries and service-only access');
   await testSecurityCenterDb(db);

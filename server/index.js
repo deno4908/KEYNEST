@@ -5,8 +5,9 @@ import { createStudioGate } from './studio-gate.js';
 import express from "express";
 import { createServer as createHttpServer } from 'node:http';
 import { createChatLive } from './chat-live.js';
-import { chatInbox, chatRecipients } from './chat-inbox.js';
+import { chatInbox, chatRecipients, threadTopicForSource } from './chat-inbox.js';
 import { productChatRouter, productConversation, productMessageInput } from './product-chat.js';
+import { chatThreadsRouter, threadConversation } from './chat-threads.js';
 import { chatAttachmentsRouter, checkChatAttachments } from './chat-attachments.js';
 import { sellerConversation, orderChatConversation, conversationInput } from './seller-conversations.js';
 import helmet from "helmet";
@@ -332,6 +333,7 @@ export const chatLive = createChatLive({
   }),
   async load(topic, user) {
     if (topic === 'inbox') return chatInbox(store, operations, user.id);
+    if (topic.startsWith('thread:')) return threadConversation(store, user.id, topic.slice(7));
     if (topic.startsWith('product:')) return productConversation(store, user.id, topic.slice(8));
     if (topic.startsWith('order:')) return orderChatConversation(store, user.id, topic.slice(6));
     if (topic === 'seller-support') {
@@ -342,12 +344,19 @@ export const chatLive = createChatLive({
     return store.tickets(user.id);
   },
   async command(topic, user, value) {
+    if (topic.startsWith('thread:')) {
+      const input = productMessageInput.parse(value);
+      await checkChatAttachments(store, user.id, topic.slice(7), input.attachment_ids, 'thread');
+      const data = await threadConversation(store, user.id, topic.slice(7), input);
+      return { data, recipients: await chatRecipients(store, topic) };
+    }
     if (topic.startsWith('product:')) {
       const input = productMessageInput.parse(value);
       await checkChatAttachments(store, user.id, topic.slice(8), input.attachment_ids, 'product');
       const data = await productConversation(store, user.id, topic.slice(8), input);
       let recipients = []; try { recipients = await chatRecipients(store, topic); } catch { /* Poll fallback remains available. */ }
-      return { data, recipients };
+      let linked;try{linked=await threadTopicForSource(store,topic);}catch{}
+      return { data, recipients, topics:linked?[linked]:[] };
     }
     if (topic.startsWith('order:')) {
       const input = conversationInput.parse(value);
@@ -356,7 +365,8 @@ export const chatLive = createChatLive({
       if (input.action === 'message') await checkChatAttachments(store, user.id, topic.slice(6), input.attachment_ids);
       const data = await orderChatConversation(store, user.id, topic.slice(6), input.action, input.body, input.request_id, input.attachment_ids);
       let recipients = []; try { recipients = await chatRecipients(store, topic); } catch { /* Poll fallback remains available. */ }
-      return { data, recipients };
+      let linked;try{linked=await threadTopicForSource(store,topic);}catch{}
+      return { data, recipients, topics:linked?[linked]:[] };
     }
     const input = supportMessage.parse(value);
     if (topic === 'seller-support') {
@@ -377,7 +387,7 @@ app.post('/api/chat/live-ticket', limiter(30, 60000, 'chat-ticket'), async (req,
 });
 app.use('/api', (req, res, next) => {
   if (['POST','PATCH','DELETE'].includes(req.method) &&
-    /^\/(?:notifications\/(?:read|unread)|(?:order|product)-chat\/[0-9a-f-]{36}\/read)\/?$/i.test(req.path)) {
+    /^\/(?:notifications\/(?:read|unread)|(?:order|product|thread)-chat\/[0-9a-f-]{36}\/read)\/?$/i.test(req.path)) {
     res.on('finish', () => { if (res.statusCode < 400) chatLive.invalidateUser(req.user.id); });
     return next();
   }
@@ -394,6 +404,7 @@ app.use('/api', (req, res, next) => {
       if (res.statusCode >= 400) return;
       chatLive.invalidate(item ? `order:${item}` : undefined);
       if (item) void chatRecipients(store, `order:${item}`).then(ids => ids.forEach(id => chatLive.invalidateUser(id))).catch(() => {});
+      if (item) void threadTopicForSource(store, `order:${item}`).then(topic => {if(topic)chatLive.invalidate(topic);}).catch(() => {});
       if (item) chatLive.invalidate('support');
     });
   }
@@ -402,6 +413,11 @@ app.use('/api', (req, res, next) => {
 app.use('/api', passwordTransport.middleware.bind(passwordTransport));
 app.use('/api', chatAttachmentsRouter({ store, mode: config.mode, auth, limiter }));
 app.use('/api', chatAttachmentsRouter({ store, mode: config.mode, auth, limiter, kind: 'product' }));
+app.use('/api', chatAttachmentsRouter({ store, mode: config.mode, auth, limiter, kind: 'thread' }));
+app.use('/api', chatThreadsRouter({ store, auth, limiter, operations, changed: id => {
+  chatLive.invalidate(`thread:${id}`); chatLive.invalidate('support');
+  void chatRecipients(store, `thread:${id}`).then(ids => ids.forEach(uid => chatLive.invalidateUser(uid))).catch(() => {});
+} }));
 app.use('/api', productChatRouter({ store, auth, limiter, operations }));
 app.use('/api', inventoryViewRouter({ store, auth, limiter }));
 app.use("/api/auth/mfa", mfaRouter({ config, auth, limiter, setAuth }));

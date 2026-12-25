@@ -15,6 +15,8 @@ import { useOrderChatRead } from './useOrderChatRead';
 import { sameSupportText } from './support-content';
 import { CHAT_FILE_ACCEPT, CHAT_FILE_COUNT, CHAT_FILE_LIMIT, CHAT_FILE_TYPES, chatFileExtension, chatFileSize } from '../shared/chat-attachments.js';
 import type { ChatAttachment as Attachment } from '../shared/chat-attachments.js';
+import { ThreadOrderList, ThreadEventCard, ThreadRefundForm } from './ThreadOrders';
+import type { ThreadItem, ThreadEvent } from './ThreadOrders';
 
 type DraftFile = { id: string; file: File; preview: string; uploaded?: Attachment };
 type ChatPerson = { name: string; avatar_url?: string | null };
@@ -33,6 +35,7 @@ export type SellerDispute = {
   can_resolve?: boolean;
 };
 type Conversation = {
+  items?: ThreadItem[];
   product_slug?: string;
   viewer_role?: string;
   can_message?: boolean;
@@ -48,7 +51,7 @@ type Conversation = {
   can_seller_refund?: boolean;
   participants?: { customer: ChatPerson; seller: ChatPerson };
   dispute: SellerDispute | null;
-  messages: { id: string; body: string; role: string; created_at: string; attachments?: Attachment[] }[];
+  messages: { id: string; body: string; role: string; created_at: string; attachments?: Attachment[]; kind?: string; payload?: ThreadEvent }[];
 };
 const state: Record<string, string> = {
   open: "Đang chờ phản hồi",
@@ -73,9 +76,11 @@ export function OrderChatButton({
 }: {
   itemId: string;
   label?: string;
-  kind?: 'order' | 'product';
+  kind?: 'order' | 'product' | 'thread';
 }) {
   const [open, setOpen] = useState(false);
+  const [thread, setThread] = useState(''), [opening, setOpening] = useState(false), [openError, setOpenError] = useState('');
+  const [resolvedKind,setResolvedKind]=useState<'order'|'product'|'thread'>('thread');
   const unread = useOrderChatUnread(itemId, kind), unreadId = useId();
   return (
     <>
@@ -86,7 +91,12 @@ export function OrderChatButton({
         aria-describedby={unread ? unreadId : undefined}
         aria-haspopup="dialog"
         aria-expanded={open}
-        onClick={() => setOpen(true)}
+        disabled={opening}
+        onClick={async () => {
+          setOpening(true);setOpenError('');
+          try { const result = kind==='thread'?{id:itemId,kind:'thread' as const}:await post<{id:string;kind?:'order'|'product'|'thread'}>('/thread-chat', kind === 'order' ? {item_id:itemId} : {legacy_chat_id:itemId});setResolvedKind(result.kind||'thread');setThread(result.id);setOpen(true); }
+          catch(error) { setOpenError((error as Error).message); } finally { setOpening(false); }
+        }}
       >
         <MessageCircle size={17} strokeWidth={1.7} aria-hidden="true" />
         <span>{label}</span>
@@ -94,9 +104,10 @@ export function OrderChatButton({
       </button>
       {open &&
         createPortal(
-          <OrderChat itemId={itemId} kind={kind} close={() => setOpen(false)} />,
+          <OrderChat itemId={thread} kind={resolvedKind} close={() => setOpen(false)} />,
           document.body,
         )}
+      {openError && <p className="form-error" role="alert">{openError}</p>}
     </>
   );
 }
@@ -118,7 +129,7 @@ export function OrderChat({
   itemId: string;
   close: () => void;
   admin?: boolean;
-  kind?: 'order' | 'product';
+  kind?: 'order' | 'product' | 'thread';
   inline?: boolean;
 }) {
   const { user } = useStore();
@@ -130,6 +141,8 @@ export function OrderChat({
     [requesting, setRequesting] = useState(false),
     [decision, setDecision] = useState("");
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
+  const [refundSelection, setRefundSelection] = useState<string[]>([]);
+  const unified = kind === 'thread' && Array.isArray(data?.items);
   const [touchInput] = useState(() => window.matchMedia('(pointer: coarse)').matches);
   const [viewport, setViewport] = useState<{ height: number; top: number; keyboard: boolean } | null>(null);
   useEffect(() => {
@@ -168,6 +181,20 @@ export function OrderChat({
   const sellerPerson: ChatPerson = data?.participants?.seller || { name: data?.seller_name || 'Người bán' };
   const buyerPerson: ChatPerson = data?.participants?.customer || { name: viewerRole === 'customer' ? user?.name || 'Người mua' : 'Người mua', avatar_url: viewerRole === 'customer' ? user?.avatar_url : null };
   const peer = viewerRole === 'seller' ? buyerPerson : sellerPerson;
+  const openRefund = (ids?: string[]) => { if(ids)setRefundSelection(ids);setRequesting(true);setDetailsOpen(false); };
+  const submitThreadRefund = async (ids: string[], reason: string, request: string) => {
+    if (busy) return false;
+    setBusy(true);setError('');
+    const controller = new AbortController();uploadController.current=controller;
+    try { const next = await api<Conversation>(`/thread-chat/${itemId}/refunds`, {method:'POST',body:JSON.stringify({action:viewerRole === 'seller'?'refund':'request',item_ids:ids,reason,request_id:request}),signal:controller.signal});if(controller.signal.aborted)return false;setData(next);setRequesting(false);return true; }
+    catch(error) { if(!controller.signal.aborted)setError((error as Error).message);return false; } finally {if(uploadController.current===controller)uploadController.current=null;setBusy(false);}
+  };
+  useEffect(()=>{
+    const now=Date.now(),next=data?.items?.map(item=>Date.parse(item.warranty_expires_at||'')).filter(at=>Number.isFinite(at)&&at>now).sort((a,b)=>a-b)[0];
+    if(!next)return;
+    const timer=setTimeout(()=>setData(current=>current?{...current,items:current.items?.map(item=>item.warranty_status==='active'&&Date.parse(item.warranty_expires_at||'')<=Date.now()?{...item,warranty_status:'expired',can_request:false,can_refund:false}:item)}:current),Math.min(2147483647,next-now+20));
+    return()=>clearTimeout(timer);
+  },[data?.items]);
   const logRef = useRef<HTMLDivElement>(null);
   useOrderChatRead(logRef, itemId, user?.id, !!data && !readOnly && !requesting && !query.trim(), data?.messages.map(message => message.id).join(',') || '', kind);
   const composerRef = useRef<HTMLTextAreaElement>(null);
@@ -354,13 +381,14 @@ export function OrderChat({
       actions={!requesting && <div className="order-chat-toolbar-actions">
         {!live.connected && <button type="button" className="icon-button order-chat-reconnect" aria-label="Kết nối lại chat" title="Kết nối lại chat" onClick={live.reconnect}><RotateCcw size={17} /></button>}
         <button type="button" className={`icon-button${searchOpen ? ' is-active' : ''}`} disabled={!data} aria-label="Tìm tin nhắn" title="Tìm tin nhắn" aria-expanded={searchOpen} aria-controls={searchId} onClick={() => { setSearchOpen(!searchOpen); setQuery(''); }}><Search size={18} /></button>
-        {kind === 'order' && <button type="button" className={`icon-button${detailsOpen ? ' is-active' : ''}`} disabled={!data} aria-label="Thông tin đơn hàng" title="Thông tin đơn hàng" aria-expanded={detailsOpen} aria-controls={detailsId} onClick={() => setDetailsOpen(!detailsOpen)}><Info size={18} /></button>}
+        {kind !== 'product' && <button type="button" className={`icon-button${detailsOpen ? ' is-active' : ''}`} disabled={!data} aria-label={unified?'Đơn hàng & bảo hành':'Thông tin đơn hàng'} title={unified?'Đơn hàng & bảo hành':'Thông tin đơn hàng'} aria-expanded={detailsOpen} aria-controls={detailsId} onClick={() => setDetailsOpen(!detailsOpen)}><Info size={18} /></button>}
         <ChatTradeWarning />
       </div>}
       close={() => !busy && close()}
     >
       <div className="order-chat-context">
-        <div className="order-chat-intro"><Package size={19} /><div><span>{kind === 'product' ? 'TƯ VẤN TRƯỚC KHI MUA' : 'TRAO ĐỔI VỀ ĐƠN HÀNG'}</span><strong>{data ? kind === 'product' ? data.name : `${data.order_number} · ${data.name}` : 'Đang tải cuộc trò chuyện…'}</strong></div></div>
+        <div className="order-chat-intro"><Package size={19} /><div><span>{kind === 'product' ? 'TƯ VẤN TRƯỚC KHI MUA' : 'TRAO ĐỔI VỀ ĐƠN HÀNG'}</span><strong>{data ? unified ? 'Tư vấn, đơn hàng & bảo hành' : kind === 'product' ? data.name : `${data.order_number} · ${data.name}` : 'Đang tải cuộc trò chuyện…'}</strong></div></div>
+        {unified && !!data?.items?.length && <button type="button" className="text-button" onClick={() => setDetailsOpen(!detailsOpen)}>{data.items.length} sản phẩm</button>}
         {data && kind === 'order' && <span className={`order-chat-order-status${data.order_status === 'completed' ? ' is-completed' : ''}`}>{statuses[data.order_status] || data.order_status}</span>}
       </div>
       {error && (
@@ -369,7 +397,9 @@ export function OrderChat({
         </p>
       )}
       {!data && <div className="order-chat-loading"><LoaderCircle size={28} className="order-chat-spinner" /><strong>Đang tải cuộc trò chuyện</strong><p>Thông tin {kind === 'product' ? 'sản phẩm' : 'đơn'} và lịch sử tin nhắn sẽ xuất hiện tại đây.</p></div>}
-      {data && <div className={`order-chat-workspace${detailsOpen ? ' has-details' : ''}`}>
+      {unified && !readOnly && <ThreadRefundForm key={`${itemId}:${user?.id}`} hidden={!requesting} items={data!.items!} seller={viewerRole==='seller'} initial={refundSelection} busy={busy} close={() => setRequesting(false)} submit={submitThreadRefund} />}
+      {unified && detailsOpen && !requesting && <div id={detailsId}><ThreadOrderList items={data!.items!} seller={viewerRole==='seller'} readOnly={readOnly} select={() => openRefund()} /></div>}
+      {data && !(unified && requesting) && <div className={`order-chat-workspace${detailsOpen && !unified ? ' has-details' : ''}`}>
         <div className="order-chat-main">
           {!requesting && <>
           {searchOpen && <div className="order-chat-search" id={searchId}>
@@ -397,6 +427,9 @@ export function OrderChat({
               const author: ChatPerson = m.role === 'seller' ? sellerPerson : m.role === 'customer' ? buyerPerson : { name: 'KEYNEST' };
               return <Fragment key={m.id}>
                 {newDay && <div className="order-chat-day"><span>{dayLabel(m.created_at)}</span></div>}
+                {unified && m.kind && m.kind!=='message' ? <article data-message-id={m.id} data-chat-incoming={!readOnly}>
+                  <ThreadEventCard kind={m.kind} event={m.payload||{}} body={m.body} items={data.items!} seller={viewerRole==='seller'} readOnly={readOnly} select={openRefund} />
+                </article> :
                 <article className={`chat-message${own ? ' chat-message-own' : ''}${grouped ? ' chat-message-grouped' : ''}`}
                   data-message-id={m.id} data-chat-incoming={!readOnly && m.role !== viewerRole}>
                   <Avatar name={author.name} url={author.avatar_url} className="chat-message-avatar" />
@@ -407,7 +440,7 @@ export function OrderChat({
                     {!!m.attachments?.length && <div className="chat-message-attachments">{m.attachments.map(file => <ChatAttachment key={file.id} itemId={itemId} kind={kind} file={file} onImageLoad={() => { if (followLatest.current) scrollToLatest(); }} />)}</div>}
                     <small><time dateTime={m.created_at} title={date(m.created_at)}>{chatTime.format(new Date(m.created_at))}</time>{own && <span title="Tin nhắn đã được lưu"><Check size={12} />Đã gửi</span>}</small>
                   </div>
-                </article>
+                </article>}
               </Fragment>;
             })}
           </div>
@@ -510,7 +543,7 @@ export function OrderChat({
               </details>
             </section>
           )}
-          {requesting && (
+          {requesting && !unified && (
             <form
               className="order-refund-form"
               onSubmit={(e) => {
@@ -614,8 +647,9 @@ export function OrderChat({
           )}
           </div>
           {!requesting && !readOnly && (viewerRole === 'seller' ? data.can_seller_refund : !data.dispute && data.can_request) && <div className="order-chat-help-bar"><span><Headphones size={14} />{viewerRole === 'seller' ? 'Xử lý giao dịch' : 'Có vấn đề với đơn hàng?'}</span><button type="button" onClick={() => { setDetailsOpen(false); setRequesting(true); }}>{viewerRole === 'seller' ? 'Hoàn tiền cho người mua' : 'Yêu cầu hoàn tiền'} <ChevronDown size={14} /></button></div>}
+          {unified && !readOnly && data.items!.some(item=>viewerRole==='seller'?item.can_refund:item.can_request) && <div className="order-chat-help-bar"><span><ShieldCheck size={14}/>Sản phẩm còn bảo hành</span><button type="button" onClick={()=>openRefund()}>{viewerRole==='seller'?'Hoàn tiền cho người mua':'Yêu cầu hoàn tiền'}<ChevronDown size={14}/></button></div>}
         </div>
-        {detailsOpen && <aside className="order-chat-details" id={detailsId} aria-label="Chi tiết đơn hàng">
+        {detailsOpen && !unified && <aside className="order-chat-details" id={detailsId} aria-label="Chi tiết đơn hàng">
           <div className="order-chat-details-heading"><span>THÔNG TIN ĐƠN HÀNG</span><button type="button" className="icon-button" aria-label="Ẩn thông tin đơn hàng" onClick={() => setDetailsOpen(false)}><X size={16} /></button></div>
           <div className="order-chat-product-card"><span className="order-chat-product-icon"><Package size={29} /></span><strong>{data.name}</strong><p>{data.variant_name}</p><span className={`order-chat-order-status${data.order_status === 'completed' ? ' is-completed' : ''}`}>{statuses[data.order_status] || data.order_status}</span></div>
           <dl className="order-chat-order-facts">

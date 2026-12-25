@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { AppError, encrypt, decrypt, digest } from './security.js';
 import { requireSeller } from './seller-accounting.js';
 import { sellerConversation } from './seller-conversations.js';
+import { threadConversation, threadRefundInput } from './chat-threads.js';
 
 const normalPath = path => {
   try { return decodeURIComponent(path).toLowerCase().replace(/\/+$/, ''); }
@@ -15,6 +16,7 @@ export function moneyAction(path, body) {
   if (path === '/seller/withdrawals') return 'withdraw';
   if (new RegExp(`^/admin/sellers/withdrawals/${uuid}$`).test(path)) return 'payout';
   if (new RegExp(`^/admin/orders/${uuid}/refund$`).test(path)) return 'refund';
+  if (new RegExp(`^/thread-chat/${uuid}/refunds$`).test(path) && body?.action === 'refund') return 'thread-refund';
   if (new RegExp(`^/order-chat/${uuid}$`).test(path) && ['agree', 'refund', 'seller_refund'].includes(body?.action))
     return body.action === 'seller_refund' ? 'seller-item-refund' : body.action === 'refund' ? 'item-refund' : 'agree';
   return null;
@@ -44,10 +46,18 @@ export function createActionVerification({ config, store, makeAuthClient, nonceS
     } catch { throw required(); }
   }
   async function describe(req, path, body) {
-    const kind = moneyAction(path, body), id = normalPath(path).split('/').filter(Boolean).at(kind === 'refund' ? -2 : -1);
+    const kind = moneyAction(path, body), id = normalPath(path).split('/').filter(Boolean).at(['refund','thread-refund'].includes(kind) ? -2 : -1);
     if (!kind) throw new AppError('Thao tác không hỗ trợ xác minh giao dịch.', 400);
     if (['payout','refund','item-refund'].includes(kind) && req.user.role !== 'admin') throw new AppError('Cần quyền quản trị.', 403);
     if (kind !== 'withdraw') z.uuid().parse(id);
+    if (kind === 'thread-refund') {
+      if(req.user.role!=='seller')throw new AppError('Cần quyền người bán.',403);
+      const input = threadRefundInput.parse(body), conversation = await threadConversation(store, req.user.id, id);
+      const items = input.item_ids.map(id => conversation.items.find(item => item.id === id));
+      if (req.user.role !== 'seller' || conversation.viewer_role !== 'seller' || items.some(item => !item?.can_refund)) throw new AppError('Có sản phẩm không thể hoàn tiền.',409);
+      return { title:'Xác nhận hoàn tiền cho người mua', details:[...items.map(item => `${item.order_number} · ${item.name} · ${vnd(item.amount)}`),'Hoàn ngay vào ví người mua'],
+        state:{thread:id,items:items.map(item => ({id:item.id,amount:item.amount,warranty_expires_at:item.warranty_expires_at,dispute:item.dispute}))} };
+    }
     if (kind === 'withdraw') {
       requireSeller(req.user);
       const input = z.object({ amount: z.number().int().min(50000).max(100000000), bank: z.string().trim().min(2).max(100),

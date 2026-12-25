@@ -6,6 +6,7 @@ import { demoPasswordPolicy } from './password-expiry.js';
 import { enrichNotice, filterNoticeQuery, noticeCategory, notificationGroups } from './notification-feed.js';
 import { orderChatUnreadCounts } from './order-chat-receipts.js';
 import { productChatUnreadCounts } from './product-chat.js';
+import { threadSourceCounts } from './chat-threads.js';
 
 const paging = z.object({
   page: z.coerce.number().int().min(1).max(10000).default(1),
@@ -515,8 +516,9 @@ export function createOperations(store) {
       const snapshot_at = now();
       const loadChatCounts = async () => {
         if (!f.chat_counts) return {};
-        const [order_chat_unread, product_chat_unread] = await Promise.all([orderChatUnreadCounts(store, uid), productChatUnreadCounts(store, uid)]);
-        return { order_chat_unread, product_chat_unread };
+        const [order_chat_unread, product_chat_unread, sources] = await Promise.all([orderChatUnreadCounts(store, uid), productChatUnreadCounts(store, uid), threadSourceCounts(store, uid)]);
+        const thread_chat_unread = sources?.threads ?? null;
+        return { order_chat_unread, product_chat_unread, thread_chat_unread, thread_order_unread:sources?.orders, thread_product_unread:sources?.products };
       };
       if (demo) {
         const all = rows("notifications").filter((n) => n.user_id === uid);
@@ -537,8 +539,8 @@ export function createOperations(store) {
           snapshot_at,
           loaded_at: snapshot_at,
           ...await loadChatCounts(),
-          unread_chat_count: all.filter((n) => !n.read_at && /^(seller|product)-chat:/.test(n.id)).length,
-          unread_order_count: all.filter((n) => !n.read_at && (n.id.startsWith('seller-chat:') || n.id.startsWith('seller-refund:'))).length,
+          unread_chat_count: all.filter((n) => !n.read_at && /^(seller|product|thread)-chat:/.test(n.id)).length,
+          unread_order_count: all.filter((n) => !n.read_at && (/^(seller|product|thread)-chat:/.test(n.id) || n.id.startsWith('seller-refund:'))).length,
         };
       }
       let q = store.client
@@ -561,10 +563,10 @@ export function createOperations(store) {
           .is("read_at", null),
         store.client.from("notifications")
           .select("id", { count: "exact", head: true })
-          .eq("user_id", uid).is("read_at", null).or("id.like.seller-chat:%,id.like.product-chat:%"),
+          .eq("user_id", uid).is("read_at", null).or("id.like.seller-chat:%,id.like.product-chat:%,id.like.thread-chat:%"),
         store.client.from("notifications")
           .select("id", { count: "exact", head: true })
-          .eq("user_id", uid).is("read_at", null).or("id.like.seller-chat:%,id.like.seller-refund:%"),
+          .eq("user_id", uid).is("read_at", null).or("id.like.seller-chat:%,id.like.product-chat:%,id.like.thread-chat:%,id.like.seller-refund:%"),
         // Use a database timestamp with its full precision. The application
         // clock can lag behind PostgreSQL and otherwise exclude visible rows
         // from a successful mark-all-read request.

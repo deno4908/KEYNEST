@@ -12,6 +12,7 @@ async function openDeliveredOrder(page: Page) {
     product_kind: 'key', product_image: '', product_slug: '', delivery: 'key', keys: values, key_ids: values.map(() => crypto.randomUUID()),
     warranty_days: null, warranty_status: 'none', delivered_at: now, warranty_expires_at: null });
   const items = [makeItem('Sản phẩm thứ nhất', keys.slice(0, 2)), makeItem('Sản phẩm thứ hai', keys.slice(2))];
+  await page.route('**/api/thread-chat', route => route.fulfill({json:{id:items[0].id,kind:'order'}}));
   const order = { id, number: 'KN-DELIVERY-PREVIEW', user_id: profile.id, subtotal: 297000, total: 297000, discount: 0,
     status: 'completed', method: 'wallet', customer_note: '', created_at: now, paid_at: now, completed_at: now, items, warranty_requests: [] };
   await page.route('**/api/products*', route => route.fulfill({ json: [] }));

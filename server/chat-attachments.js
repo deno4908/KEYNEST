@@ -8,12 +8,14 @@ import { z } from 'zod';
 import { AppError } from './security.js';
 import { sellerConversation } from './seller-conversations.js';
 import { productConversation } from './product-chat.js';
+import { threadConversation, threadAttachment, threadSchemaReady } from './chat-threads.js';
 import { rejectChatQr, isChatQrChecked } from './chat-qr.js';
 import { CHAT_FILE_LIMIT, CHAT_FILE_TYPES, chatFileExtension } from '../shared/chat-attachments.js';
 
 const bucket = 'order-chat-attachments';
 const publicFile = ({ id, name, mime, bytes, width, height }) => ({ id, name, mime, bytes, width, height });
-const objectPath = file => `${file.item_id || file.product_chat_id}/${file.id}`;
+const objectPath = file => `${file.item_id || file.product_chat_id || file.thread_id}/${file.id}`;
+const conversationFor = (kind, store, actor, id) => kind === 'thread' ? threadConversation(store, actor, id) : kind === 'product' ? productConversation(store, actor, id) : sellerConversation(store, actor, id);
 const unavailable = () => new AppError('Tệp đính kèm chưa sẵn sàng trên máy chủ. Vui lòng liên hệ hỗ trợ.', 503);
 
 async function chatFileBytes(store, file) {
@@ -44,8 +46,8 @@ async function checkStoredImage(store, file, bytes) {
 }
 export async function checkChatAttachments(store, actor, parentId, ids, kind = 'order') {
   if (!ids.length) return;
-  await (kind === 'product' ? productConversation(store, actor, parentId) : sellerConversation(store, actor, parentId));
-  const parent = kind === 'product' ? 'product_chat_id' : 'item_id';
+  await conversationFor(kind, store, actor, parentId);
+  const parent = kind === 'thread' ? 'thread_id' : kind === 'product' ? 'product_chat_id' : 'item_id';
   const files = store.db ? (store.db.order_chat_attachments || []).filter(file => ids.includes(file.id) && file[parent] === parentId && file.author_id === actor && file.ready)
     : await store.query(store.client.from('order_chat_attachments').select('*').in('id', ids).eq(parent, parentId).eq('author_id', actor).eq('ready', true));
   if (files.length !== ids.length) throw new AppError('Tệp chưa sẵn sàng, đã dùng hoặc không thuộc cuộc trò chuyện.', 409);
@@ -119,8 +121,8 @@ export async function prepareChatFile(input, encodedName) {
 
 export function chatAttachmentsRouter({ store, mode, auth, limiter, kind = 'order' }) {
   const router = express.Router();
-  const parent = kind === 'product' ? 'product_chat_id' : 'item_id';
-  const linked = kind === 'product' ? 'product_message_id' : 'message_id';
+  const parent = kind === 'thread' ? 'thread_id' : kind === 'product' ? 'product_chat_id' : 'item_id';
+  const linked = kind === 'thread' ? 'thread_message_id' : kind === 'product' ? 'product_message_id' : 'message_id';
   const directory = mode === 'demo' ? join(dirname(store.path), bucket) : null;
   const query = async work => {
     const result = await work;
@@ -128,11 +130,11 @@ export function chatAttachmentsRouter({ store, mode, auth, limiter, kind = 'orde
     return store.query(Promise.resolve(result));
   };
   const authorize = async (actor, item, write = false) => {
-    const conversation = await (kind === 'product' ? productConversation(store, actor, item) : sellerConversation(store, actor, item));
+    const conversation = await conversationFor(kind, store, actor, item);
     if (write && !conversation.can_message) throw new AppError('Không có quyền gửi tệp trong cuộc trò chuyện.', 403);
   };
   const reserve = async (actor, item, id, metadata) => {
-    if (!store.db) return query(store.client.rpc(kind === 'product' ? 'reserve_product_chat_attachment' : 'reserve_order_chat_attachment', { p_actor: actor, p_item: item, p_id: id, p_meta: metadata }));
+    if (!store.db) return query(store.client.rpc(kind === 'thread' ? 'reserve_thread_attachment' : kind === 'product' ? 'reserve_product_chat_attachment' : 'reserve_order_chat_attachment', { p_actor: actor, p_item: item, p_id: id, p_meta: metadata }));
     const files = store.db.order_chat_attachments ||= [];
     const old = files.find(file => file.id === id);
     if (old) {
@@ -151,19 +153,20 @@ export function chatAttachmentsRouter({ store, mode, auth, limiter, kind = 'orde
     else { const { error } = await store.client.storage.from(bucket).remove([objectPath(file)]); if (error) throw unavailable(); }
   };
   const removeRow = async file => {
-    if (store.db) { store.db.order_chat_attachments = store.db.order_chat_attachments.filter(row => row.id !== file.id || row.message_id || row.product_message_id); store.save(); }
-    else await query(store.client.from('order_chat_attachments').delete().eq('id', file.id).is('message_id', null).is('product_message_id', null));
+    if (store.db) { store.db.order_chat_attachments = store.db.order_chat_attachments.filter(row => row.id !== file.id || row.message_id || row.product_message_id || row.thread_message_id); store.save(); }
+    else await query(store.client.from('order_chat_attachments').delete().eq('id', file.id).is('message_id', null).is('product_message_id', null).is('thread_message_id', null));
   };
   const prune = async () => {
+    if (!await threadSchemaReady(store)) return;
     const before = new Date(Date.now() - 86400000).toISOString();
-    const files = store.db ? (store.db.order_chat_attachments || []).filter(file => !file.message_id && !file.product_message_id && file.created_at < before).slice(0, 20)
-      : await query(store.client.from('order_chat_attachments').select('*').is('message_id', null).is('product_message_id', null).lt('created_at', before).limit(20));
+    const files = store.db ? (store.db.order_chat_attachments || []).filter(file => !file.message_id && !file.product_message_id && !file.thread_message_id && file.created_at < before).slice(0, 20)
+      : await query(store.client.from('order_chat_attachments').select('*').is('message_id', null).is('product_message_id', null).is('thread_message_id', null).lt('created_at', before).limit(20));
     for (const file of files) {
       // Claim before deleting bytes: a message may have linked this file after
       // the initial scan. The UPDATE waits for that transaction and rechecks
       // message_id so cleanup cannot remove a newly attached file.
-      const claimed = store.db ? store.db.order_chat_attachments.find(row => row.id === file.id && !row.message_id && !row.product_message_id && row.created_at < before)
-        : await query(store.client.from('order_chat_attachments').update({ ready: false }).eq('id', file.id).is('message_id', null).is('product_message_id', null).lt('created_at', before).select('*').maybeSingle());
+      const claimed = store.db ? store.db.order_chat_attachments.find(row => row.id === file.id && !row.message_id && !row.product_message_id && !row.thread_message_id && row.created_at < before)
+        : await query(store.client.from('order_chat_attachments').update({ ready: false }).eq('id', file.id).is('message_id', null).is('product_message_id', null).is('thread_message_id', null).lt('created_at', before).select('*').maybeSingle());
       if (!claimed) continue;
       if (store.db) { claimed.ready = false; store.save(); }
       await removeBytes(claimed); await removeRow(claimed);
@@ -171,6 +174,7 @@ export function chatAttachmentsRouter({ store, mode, auth, limiter, kind = 'orde
   };
   const find = async (actor, item, id) => {
     await authorize(actor, item);
+    if (kind === 'thread') return threadAttachment(store, actor, item, id);
     const file = store.db ? store.db.order_chat_attachments?.find(row => row.id === id && row[parent] === item)
       : await query(store.client.from('order_chat_attachments').select('*').eq('id', id).eq(parent, item).maybeSingle());
     if (!file || (!file[linked] && (file.author_id !== actor || Date.parse(file.created_at) <= Date.now() - 86400000))) throw new AppError('Không tìm thấy tệp đính kèm.', 404);

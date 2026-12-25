@@ -5,6 +5,7 @@ export const notificationGroups = {
     "order:",
     "seller-chat:",
     "product-chat:",
+    "thread-chat:",
     "seller-refund:",
     "admin:preorder:",
     "admin:order-paid:",

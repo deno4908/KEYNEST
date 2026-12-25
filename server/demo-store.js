@@ -12,6 +12,7 @@ import { syncAdminNotifications } from './admin-notifications.js';
 import { searchCatalog } from "./catalog.js";
 import { sellerPublic, snapshotSeller, settleSellerRevenue, releaseSellerFunds } from './seller-accounting.js';
 import { AppError, encrypt, decrypt, hashPassword } from "./security.js";
+import { syncPurchaseThreads } from './chat-threads.js';
 export class DemoStore {
   constructor(key, path = ".data/demo.json") {
     this.path = path;
@@ -111,6 +112,7 @@ export class DemoStore {
     return existing || this.db.banners.at(-1);
   }
   save() {
+    syncPurchaseThreads(this, true);
     syncAdminNotifications(this.db);
     writeDemoSnapshot(this.path, this.db);
   }

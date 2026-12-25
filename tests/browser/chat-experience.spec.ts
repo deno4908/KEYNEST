@@ -22,7 +22,7 @@ async function inboxPage(page: Page) {
     if (path === '/config') return json({ mode: 'demo' });
     if (['/products', '/categories', '/announcements', '/banners'].includes(path)) return json([]);
     if (path === '/notifications') return json(inbox);
-    if (path === '/product-chat') return json({ items: [{ id: chat, name: conversation.name, product_slug: 'steam-global', peer_name: 'Deno Shop', preview: conversation.messages.at(-1)!.body, updated_at: now }], total: 1, page: 1, pages: 1 });
+    if (path === '/thread-chat') return request.method()==='POST'?json({id:chat,kind:'product'}):json({ kind:'product',items: [{ id: chat, name: conversation.name, product_slug: 'steam-global', peer_name: 'Deno Shop', preview: conversation.messages.at(-1)!.body, updated_at: now }], total: 1, page: 1, pages: 1 });
     if (path === '/chat/live-ticket') {
       const topic = request.postDataJSON().topic; pending.push(topic);
       return json({ ticket: `fixture-${pending.length}`, initial: topic === 'inbox' ? inbox : conversation });

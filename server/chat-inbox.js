@@ -1,7 +1,11 @@
+import { threadAlerts } from './chat-threads.js';
+
 // Input is a viewer-scoped notification page, never arbitrary message IDs from
 // a browser. Recheck membership before exposing even a short chat preview.
 export async function chatInbox(store, operations, actor) {
   const inbox = await operations.notifications(actor, { page: 1, page_size: 20, unread: true, chat_counts: true });
+  const unified = await threadAlerts(store, actor, inbox.items.map(notice => notice.id));
+  if (unified !== null) return { ...inbox, chat_alerts: unified };
   const notices = inbox.items.filter(notice => /^(seller|product)-chat:[0-9a-f-]{36}$/i.test(notice.id));
   const alerts = [];
   for (const kind of ['order', 'product']) {
@@ -41,6 +45,12 @@ export async function chatInbox(store, operations, actor) {
 
 // Used only after the command has passed conversation authorization.
 export async function chatRecipients(store, topic) {
+  if (topic.startsWith('thread:')) {
+    const id = topic.slice(7);
+    const t = store.db ? store.db.chat_threads?.find(row => row.id === id)
+      : await store.query(store.client.from('chat_threads').select('buyer_id,seller_id').eq('id', id).maybeSingle());
+    return t ? [t.buyer_id,t.seller_id] : [];
+  }
   const kind = topic.startsWith('product:') ? 'product' : 'order', id = topic.slice(kind === 'product' ? 8 : 6);
   if (store.db) {
     if (kind === 'product') { const parent = store.db.product_chats?.find(row => row.id === id); return parent ? [parent.buyer_id, parent.seller_id] : []; }
@@ -50,4 +60,13 @@ export async function chatRecipients(store, topic) {
   const row = await store.query(store.client.from(kind === 'product' ? 'product_chats' : 'order_items')
     .select(kind === 'product' ? 'buyer_id,seller_id' : 'seller_id,order:orders!inner(user_id)').eq('id', id).maybeSingle());
   return row ? [kind === 'product' ? row.buyer_id : row.order.user_id, row.seller_id] : [];
+}
+
+export async function threadTopicForSource(store, topic) {
+  if(topic.startsWith('thread:'))return topic;
+  const [buyer,seller]=await chatRecipients(store,topic);
+  if(!buyer||!seller)return null;
+  const t=store.db?store.db.chat_threads?.find(t=>t.buyer_id===buyer&&t.seller_id===seller)
+    :await store.query(store.client.from('chat_threads').select('id').eq('buyer_id',buyer).eq('seller_id',seller).maybeSingle());
+  return t?`thread:${t.id}`:null;
 }

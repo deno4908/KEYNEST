@@ -526,6 +526,14 @@ Dán toàn bộ [cloudflare-vietnam-worker.js](deploy/cloudflare-vietnam-worker.
 Sửa chính sách thì build/deploy lại Worker. WAF chặn trước Worker có thể chặn cả trang chính sách; kiểm tra thứ tự/ngoại lệ. Bảo vệ origin khỏi truy cập vòng qua edge. Giới hạn vùng có thể ảnh hưởng bot kiểm tra trang chủ; deploy code không chứng minh Google đã duyệt thương hiệu.
 
 <a id="verification"></a>
+### Cuộc trò chuyện mua–bán và bảo hành
+
+Mỗi cặp người mua/người bán dùng một cuộc trò chuyện tại `/messages`. Tư vấn trước mua, tin nhắn từ các sản phẩm cũ và thẻ đơn đã thanh toán xuất hiện trong cùng lịch sử; tệp riêng tư và thông báo đã đọc giữ nguyên. Đơn mới gửi thông báo chat cho người bán. Chỉ thông báo của những tin đang được xem được đánh dấu đã đọc.
+
+Với database đã chạy đến 075, chạy lần lượt [076_buyer_seller_threads.sql](supabase/migrations/076_buyer_seller_threads.sql) và [077_thread_warranty_refunds.sql](supabase/migrations/077_thread_warranty_refunds.sql) trong SQL Editor. Không chạy lại các migration cũ. Chúng không tự hoàn tiền đơn nào; 076 thêm lịch sử và đổi liên kết chat cũ, 077 thêm giao dịch bảo hành. Backend tự nhận schema mới trong tối đa 30 giây; trước đó giao diện tiếp tục dùng luồng cũ.
+
+Phần Đơn hàng & bảo hành dùng số ngày bảo hành đã lưu trong từng dòng sản phẩm lúc mua, tính từ thời điểm giao. Seller có thể xác nhận hoàn từ 1 đến 50 dòng sản phẩm đủ điều kiện, kể cả từ nhiều đơn của cùng người mua; người mua gửi yêu cầu để seller xử lý. Mỗi lựa chọn hoàn toàn bộ số tiền thực trả của dòng đó, gồm số lượng đã mua. Sản phẩm hết hạn, không có bảo hành, đã hoàn hoặc thuộc người bán khác bị loại. Hệ thống xác minh lại danh tính khi seller hoàn tiền, khóa các bản ghi và xử lý cả lựa chọn trong một transaction; mã xác nhận chống hoàn trùng khi thử lại. Tiền đã giải ngân được thu hồi từ seller, hủy khoản rút đang chờ để đối soát và ghi nợ phần doanh thu chưa thu hồi theo sổ cái hiện có. Admin tiếp tục giải quyết yêu cầu hợp lệ gửi trong hạn qua màn hình xử lý tranh chấp.
+
 ## Kiểm tra
 
 ```powershell

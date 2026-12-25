@@ -47,8 +47,11 @@ type Inbox = {
   loaded_at?: string;
   order_chat_unread?: Record<string, number> | null;
   product_chat_unread?: Record<string, number> | null;
+  thread_chat_unread?: Record<string, number> | null;
+  thread_order_unread?: Record<string, number> | null;
+  thread_product_unread?: Record<string, number> | null;
 };
-export type ChatAlert = { id: string; kind: 'order' | 'product'; conversation_id: string; context: string; sender_name: string; sender_avatar?: string | null; preview: string; created_at: string };
+export type ChatAlert = { id: string; kind: 'order' | 'product' | 'thread'; conversation_id: string; context: string; sender_name: string; sender_avatar?: string | null; preview: string; created_at: string };
 const categories = [
   ["all", "Tất cả loại"],
   ["orders", "Đơn hàng & trao đổi"],
@@ -73,7 +76,7 @@ type NotificationState = {
   chatAlerts: ChatAlert[] | null;
   refresh: () => Promise<void>;
   read: (id?: string, unread?: boolean, before?: string) => Promise<void>;
-  readChat: (item: string, ids: string[], signal: AbortSignal, kind?: 'order' | 'product') => Promise<void>;
+  readChat: (item: string, ids: string[], signal: AbortSignal, kind?: 'order' | 'product' | 'thread') => Promise<void>;
 };
 const NotificationContext = createContext<NotificationState | null>(null);
 function useNotifications() {
@@ -82,9 +85,9 @@ function useNotifications() {
   return state;
 }
 
-export function useOrderChatUnread(itemId: string, kind: 'order' | 'product' = 'order') {
+export function useOrderChatUnread(itemId: string, kind: 'order' | 'product' | 'thread' = 'order') {
   const state = useNotifications();
-  const count = (kind === 'product' ? state.data?.product_chat_unread : state.data?.order_chat_unread)?.[itemId];
+  const count = (kind === 'thread' ? state.data?.thread_chat_unread : kind === 'product' ? state.data?.thread_product_unread || state.data?.product_chat_unread : state.data?.thread_order_unread || state.data?.order_chat_unread)?.[itemId];
   return typeof count === 'number' && Number.isSafeInteger(count) && count > 0 ? count : 0;
 }
 
@@ -185,6 +188,7 @@ export function NotificationProvider({
       "/notifications/",
       "/order-chat/",
       "/product-chat",
+      "/thread-chat",
       "/admin/",
       "/seller/",
       "/tickets",
@@ -210,7 +214,7 @@ export function NotificationProvider({
     // Queue a fresh read even when a pre-mutation request is still in flight.
     await refresh();
   };
-  const readChat = useCallback(async (item: string, ids: string[], signal: AbortSignal, kind: 'order' | 'product' = 'order') => {
+  const readChat = useCallback(async (item: string, ids: string[], signal: AbortSignal, kind: 'order' | 'product' | 'thread' = 'order') => {
     const epoch = generation.current;
     const result = await api<{ ok: boolean; inbox?: Inbox }>(`/${kind}-chat/${item}/read`, {
       method: 'POST', body: JSON.stringify({ message_ids: ids }), signal,

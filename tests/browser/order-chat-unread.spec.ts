@@ -12,6 +12,7 @@ async function fixture(page: Page, role: 'customer' | 'seller', initialCount = 3
     delivery: 'manual', seller_id: crypto.randomUUID(), seller_name: 'Demo shop', product_id: crypto.randomUUID(), variant_id: crypto.randomUUID(),
     order: { number: 'KN-CHAT-UNREAD', status: 'processing', created_at: now, customer_note: '' } };
   const sibling = { ...item, id: crypto.randomUUID(), name: 'Cuộc trò chuyện khác' };
+  await page.route('**/api/thread-chat', route => route.fulfill({json:{id:item.id,kind:'order'}}));
   type Message = { id: string; role: string; body: string; created_at: string };
   const incomingRole = role === 'seller' ? 'customer' : 'seller';
   const make = (index: number): Message => ({ id: crypto.randomUUID(), role: incomingRole, body: `Tin nhắn đến ${index}`, created_at: now });
@@ -138,7 +139,9 @@ test('badge caps visually at 99+, failed receipts keep counts, and background ch
     await expect(f.button).toHaveAccessibleDescription('123 tin nhắn chưa đọc');
     f.count(3); f.failNext(); await f.button.click();
     await expect.poll(() => f.receipts.length).toBe(1);
-    await expect(f.button.locator('.order-chat-trigger-badge')).toHaveText('99+');
+    // Resolving the shared thread refreshes the authoritative count (3); a
+    // failed receipt must retain those unread messages rather than clear them.
+    await expect(f.button.locator('.order-chat-trigger-badge')).toHaveText('3');
     // The hook must retain unread status until a server-confirmed receipt.
     f.count();
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));

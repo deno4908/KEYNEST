@@ -1,0 +1,318 @@
+.thread-orders {
+  flex-shrink: 0;
+  border-bottom: 1px solid #ffffff12;
+  background: #1b1d1f;
+}
+.thread-orders-heading,
+.thread-orders-heading > div {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.thread-orders-heading {
+  justify-content: space-between;
+  padding: 12px 18px;
+}
+.thread-orders-heading strong {
+  font-size: 13px;
+}
+.thread-orders-heading > div > span {
+  font-size: 10px;
+  color: #a3a6ae;
+}
+.thread-orders-list {
+  max-height: 230px;
+  overflow: auto;
+  padding: 0 18px 12px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 10px;
+}
+.thread-orders-list > article {
+  border: 1px solid #ffffff12;
+  border-radius: 10px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.thread-orders-list strong,
+.thread-orders-list small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.thread-orders-list strong {
+  font-size: 12px;
+}
+.thread-orders-list small {
+  font-size: 10px;
+  color: #9ea3ad;
+  line-height: 1.6;
+}
+.thread-orders-empty {
+  padding: 0 18px 14px;
+  margin: 0;
+  font-size: 12px;
+  color: #a3a6ae;
+}
+.thread-warranty {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #b4b6bf;
+  font-size: 10px;
+  line-height: 1.7;
+}
+.thread-warranty.is-active,
+.thread-warranty.is-waiting {
+  color: #97c8af;
+}
+.thread-warranty.is-expired {
+  color: #d7a383;
+}
+.thread-event {
+  width: min(500px, calc(100% - 16px));
+  margin: 16px auto;
+  border: 1px solid #ffffff16;
+  border-radius: 12px;
+  background: #202224;
+  padding: 14px;
+}
+.thread-event-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #cdb29d;
+  font-size: 12px;
+}
+.thread-event.is-refund .thread-event-heading {
+  color: #97c8af;
+}
+.thread-event-products {
+  display: grid;
+  gap: 12px;
+  margin-top: 14px;
+}
+.thread-event-products > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.thread-event-products > div > span {
+  min-width: 0;
+}
+.thread-event-products strong {
+  display: block;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.thread-event-products small {
+  display: flex;
+  gap: 5px;
+  margin-top: 4px;
+  font-size: 10px;
+  color: #9fa5ae;
+  line-height: 1.7;
+}
+.thread-event-products b {
+  font-size: 12px;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.thread-event-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-top: 12px;
+}
+.thread-event-actions > a,
+.thread-event-actions > button {
+  color: #d9a88b;
+  font: inherit;
+  font-size: 11px;
+  background: transparent;
+  border: 0;
+  padding: 6px 0;
+  cursor: pointer;
+}
+.thread-event-reason {
+  font-size: 12px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: #bcc0c7;
+}
+.thread-refund-form {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.thread-refund-form[hidden] { display:none; }
+.thread-refund-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: 28px;
+  overflow: auto;
+  padding: 24px;
+  min-height: 0;
+  flex: 1;
+}
+.thread-refund-body section {
+  min-width: 0;
+}
+.thread-refund-body h3 {
+  font-size: 18px;
+  margin: 8px 0 12px;
+}
+.thread-refund-body p {
+  font-size: 12px;
+  line-height: 1.8;
+  color: #a3a9b4;
+}
+.thread-refund-body fieldset {
+  border: 0;
+  padding: 0;
+  margin: 18px 0;
+  display: grid;
+  gap: 10px;
+}
+.thread-refund-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid #ffffff16;
+  border-radius: 12px;
+  cursor: pointer;
+}
+.thread-refund-choice.is-selected {
+  border-color: #c68c67;
+  background: #c68c670b;
+}
+.thread-refund-choice input {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  accent-color: #cf8f67;
+}
+.thread-refund-choice > span {
+  flex: 1;
+  min-width: 0;
+}
+.thread-refund-choice strong {
+  display: block;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.thread-refund-choice small {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  line-height: 1.8;
+  color: #9ea5ae;
+  margin-top: 3px;
+}
+.thread-refund-choice b {
+  font-size: 12px;
+  white-space: nowrap;
+}
+.thread-refund-note > label {
+  display: block;
+  font-size: 12px;
+  margin: 18px 0 9px;
+}
+.thread-refund-note > textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 140px;
+  max-height: 240px;
+  padding: 12px;
+  border: 1px solid #454850;
+  border-radius: 10px;
+  background: #16181b;
+  color: #e2e3e8;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.8;
+}
+.thread-refund-note > small {
+  display: block;
+  font-size: 10px;
+  color: #979da7;
+  margin-top: 6px;
+}
+.thread-refund-note > p {
+  display: flex;
+  gap: 9px;
+}
+.thread-refund-note > p > svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+.thread-refund-total {
+  display: flex;
+  justify-content: space-between;
+  gap: 15px;
+  margin: 18px 0;
+  padding: 16px 0;
+  border-block: 1px solid #ffffff12;
+}
+.thread-refund-total > span {
+  font-size: 12px;
+}
+.thread-refund-total > strong {
+  color: #e2b08b;
+  font-size: 20px;
+}
+.thread-refund-footer {
+  flex-shrink: 0;
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  padding: 14px 24px;
+  border-top: 1px solid #ffffff12;
+}
+.thread-refund-footer > .button {
+  min-height: 44px;
+}
+@media (max-width: 600px) {
+  .thread-refund-body {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 18px 14px;
+    gap: 14px;
+  }
+  .thread-refund-note > textarea {
+    font-size: 16px;
+  }
+  .thread-refund-footer {
+    padding: 12px 14px max(12px, env(safe-area-inset-bottom));
+  }
+  .thread-refund-footer > .button {
+    flex: 1;
+    font-size: 11px;
+    padding-inline: 10px;
+  }
+  .thread-refund-choice {
+    padding: 12px 10px;
+  }
+  .thread-refund-choice b {
+    font-size: 11px;
+  }
+  .thread-orders-heading {
+    padding: 10px 14px;
+    flex-wrap: wrap;
+  }
+  .thread-orders-list {
+    max-height: 180px;
+    padding-inline: 14px;
+  }
+  .thread-event-actions > a,
+  .thread-event-actions > button {
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+  }
+}

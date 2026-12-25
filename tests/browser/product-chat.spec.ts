@@ -1,5 +1,5 @@
 import { test, expect } from '../helpers/demo-browser';
-import { accountLegal } from '../helpers/legal.js';
+import { accountLegal, orderLegal } from '../helpers/legal.js';
 import { SELLER_TERMS_VERSION } from '../../shared/seller-terms.js';
 import QRCode from 'qrcode';
 import sharp from 'sharp';
@@ -35,7 +35,7 @@ test('customers chat before purchase, sellers reply in their inbox, and QR image
     const ordersBefore = await (await page.request.get('/api/orders')).json();
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`/products/${product.slug}`);
-    const opened = page.waitForResponse(response => response.url().endsWith('/api/product-chat') && response.request().method() === 'POST');
+    const opened = page.waitForResponse(response => response.url().endsWith('/api/thread-chat') && response.request().method() === 'POST');
     await page.getByRole('button', { name: 'Chat trước khi mua', exact: true }).click();
     expect((await opened).status()).toBe(200);
     const dialog = page.getByRole('dialog');
@@ -81,5 +81,30 @@ test('customers chat before purchase, sellers reply in their inbox, and QR image
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: info.outputPath('product-chat-mobile.png') });
     await sellerPage.screenshot({ path: info.outputPath('product-chat-seller.png') });
+    // Purchases join the very same pre-purchase chat and notify the seller.
+    await sellerPage.keyboard.press('Escape');
+    const purchases=[];
+    for(const quantity of [1,2]) {
+      const response=await page.request.post('/api/orders',{headers:{...headers,'Idempotency-Key':crypto.randomUUID()},data:{legal:orderLegal,items:[{variant_id:current.variants[0].id,quantity}],method:'wallet',coupon:'',customer_note:'Demo warranty customer information'}});
+      expect(response.ok(),await response.text()).toBeTruthy();purchases.push(await response.json());
+    }
+    await expect(dialog.getByRole('log').getByLabel('Đơn hàng đã mua')).toHaveCount(2);
+    await expect(sellerPage.locator('.chat-alert')).toContainText('Đã mua hàng');
+    await sellerPage.locator('.chat-alert').getByRole('button',{name:'Mở trò chuyện',exact:true}).click();
+    const thread=sellerPage.getByRole('dialog');
+    await expect(thread.getByRole('log').getByLabel('Đơn hàng đã mua')).toHaveCount(2);
+    await expect(thread.getByRole('log')).toContainText('Mình muốn tư vấn trước khi mua');
+    await expect(thread.getByRole('log')).toContainText('Bảo hành từ khi giao');
+    await thread.getByRole('button',{name:'Hoàn tiền cho người mua',exact:true}).click();
+    await expect(thread.getByRole('checkbox')).toHaveCount(2);
+    for(const box of await thread.getByRole('checkbox').all())await box.check();
+    await thread.getByRole('textbox',{name:'Lý do hoàn tiền',exact:true}).fill('Shop hoàn lại các sản phẩm chưa thể giao cho người mua.');
+    await expect(thread.locator('.thread-refund-total')).toContainText('30.000');
+    await sellerPage.screenshot({path:info.outputPath('seller-thread-batch-refund.png')});
+    await thread.getByRole('button',{name:'Xác nhận hoàn tiền',exact:true}).click();
+    await expect(thread.getByRole('log').getByLabel('Đã hoàn tiền',{exact:true})).toBeVisible();
+    await expect(dialog.getByRole('log').getByLabel('Đã hoàn tiền',{exact:true})).toBeVisible();
+    for(const purchase of purchases)expect((await(await page.request.get(`/api/orders/${purchase.id}`)).json()).status).toBe('refunded');
+    expect((await(await page.request.get('/api/thread-chat')).json()).items.filter((item:{peer_name:string})=>item.peer_name===`Prechat Shop ${suffix}`)).toHaveLength(1);
   } finally { await sellerContext.close(); }
 });

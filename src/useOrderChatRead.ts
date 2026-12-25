@@ -5,7 +5,7 @@ import { useReadChatMessages } from './Notifications';
 // A read receipt covers only incoming messages visible in the active chat.
 // Opening a hidden tab or receiving a newer snapshot must not clear unseen IDs.
 export function useOrderChatRead(root: RefObject<HTMLDivElement | null>, item: string, owner: string | undefined,
-  active: boolean, version: string, kind: 'order' | 'product' = 'order') {
+  active: boolean, version: string, kind: 'order' | 'product' | 'thread' = 'order') {
   const read = useReadChatMessages();
   const acknowledged = useRef({ key: '', ids: new Set<string>() });
   const key = `${owner}:${kind}:${item}`;

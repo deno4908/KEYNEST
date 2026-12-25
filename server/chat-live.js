@@ -5,6 +5,7 @@ import { AppError } from './security.js';
 
 export const chatTopic = z.union([
   z.literal('seller-support'), z.literal('tickets'), z.literal('inbox'),
+  z.string().regex(/^thread:[0-9a-f-]{36}$/).refine(value => z.uuid().safeParse(value.slice(7)).success),
   z.string().regex(/^order:[0-9a-f-]{36}$/).refine(value => z.uuid().safeParse(value.slice(6)).success),
   z.string().regex(/^product:[0-9a-f-]{36}$/).refine(value => z.uuid().safeParse(value.slice(8)).success),
 ]);
@@ -104,7 +105,8 @@ export function createChatLive({ origin, authorize, load, command, checkUpgrade 
         for (const uid of result?.recipients || [])
           for (const peer of clients) if (peer.topic === 'inbox' && peer.uid === uid) refresh(peer);
         // Notify peers even if the sender's subsequent snapshot read fails.
-        invalidate(/^(order|product):/.test(client.topic) ? client.topic : 'support', client);
+        invalidate(/^(order|product|thread):/.test(client.topic) ? client.topic : 'support', client);
+        for(const topic of result?.topics||[])invalidate(topic,client);
         if (client.topic.startsWith('order:')) invalidate('support');
         // Persist before acknowledgement. A disconnect never triggers an automatic resend.
         send(client, { type: 'snapshot', data: result?.data ?? await load(client.topic, user) });

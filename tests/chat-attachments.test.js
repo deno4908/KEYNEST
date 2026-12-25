@@ -9,6 +9,7 @@ import QRCode from 'qrcode';
 import { createHash } from 'node:crypto';
 import { prepareChatFile, readChatUpload } from '../server/chat-attachments.js';
 import { SELLER_TERMS_VERSION } from '../shared/seller-terms.js';
+import { threadConversation } from '../server/chat-threads.js';
 
 test('chat file validation checks content, filename, type, size and image decoding', async () => {
   const png = await sharp({ create: { width: 18, height: 12, channels: 3, background: '#e9b18e' } }).png().toBuffer();
@@ -164,4 +165,18 @@ test('private order attachments enforce participants, immutable uploads, linking
   assert.equal((await request(photoPath, { cookie: sellerCookie })).status, 404);
   await upload(`/order-chat/${item}/attachments/${randomUUID()}`, buyerCookie, text, 'cleanup.txt');
   assert.equal(store.db.order_chat_attachments.some(row => row.id === photoId), false, 'expired unlinked uploads are pruned');
+  const opened=await request('/thread-chat',{method:'POST',cookie:buyerCookie,body:{item_id:item}}),thread=(await opened.json()).id;
+  assert.equal((await request(`/thread-chat/${thread}/attachments/${id}`,{cookie:outsiderCookie})).status,403);
+  // Historical files resolve through the pair without changing their object path.
+  const historical=await request(`/thread-chat/${thread}/attachments/${id}`,{cookie:sellerCookie});
+  assert.equal(historical.status,503,'integrity validation also applies to the historical tampered file');
+  const linked=randomUUID(),threadPath=`/thread-chat/${thread}/attachments/${linked}`;
+  assert.equal((await upload(threadPath,buyerCookie,text,'thread.txt')).status,201);
+  assert.equal((await request(threadPath,{cookie:sellerCookie})).status,404);
+  await threadConversation(store,buyer.id,thread,{action:'message',body:'',request_id:randomUUID(),attachment_ids:[linked]});
+  store.db.order_chat_attachments.find(file=>file.id===linked).created_at=new Date(Date.now()-86400001).toISOString();
+  assert.equal((await upload(`/thread-chat/${thread}/attachments/${randomUUID()}`,buyerCookie,text,'prune-thread.txt')).status,201);
+  const kept=await request(threadPath,{cookie:sellerCookie});assert.equal(kept.status,200);assert.deepEqual(Buffer.from(await kept.arrayBuffer()),text);
+  const deniedQr=await multipartUpload(`/thread-chat/${thread}/attachments/${randomUUID()}`,buyerCookie,qr,'thread-qr.png');
+  assert.equal(deniedQr.status,422);assert.equal((await deniedQr.json()).code,'CHAT_QR_BLOCKED');
 });

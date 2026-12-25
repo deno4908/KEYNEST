@@ -52,8 +52,20 @@ export function itemPaidAmount(order, itemId) {
 }
 
 function refundItem(store, order, item, dispute, actor, reason) {
-  if (!['processing','completed'].includes(order.status) || !order.paid_at || item.refunded_at || item.seller_reversed_at || item.seller_settled_at || dispute.amount !== itemPaidAmount(order,item.id)) throw new AppError('Sản phẩm không thể hoàn tiền hoặc đã hoàn trước đó.',409);
+  const warrantyApproval = store.db.users.some(u=>u.id===actor&&u.role==='admin') && ![order.user_id,item.seller_id].includes(actor)
+    && item.warranty_days>0 && (!item.delivered_at || Date.parse(dispute.created_at)<Date.parse(item.delivered_at)+item.warranty_days*86400000)
+    && store.db.chat_refund_batches?.some(batch=>batch.action==='request'&&batch.item_ids.includes(item.id));
+  if (!['processing','completed'].includes(order.status) || !order.paid_at || item.refunded_at || item.seller_reversed_at || (item.seller_settled_at && !warrantyApproval) || dispute.amount !== itemPaidAmount(order,item.id)) throw new AppError('Sản phẩm không thể hoàn tiền hoặc đã hoàn trước đó.',409);
   const now = new Date().toISOString();
+  if(item.seller_settled_at){
+    const seller=store.db.users.find(u=>u.id===item.seller_id);
+    for(const w of store.db.seller_withdrawals||[])if(w.user_id===seller.id&&w.status==='pending'){
+      Object.assign(w,{status:'cancelled',reason:'Hủy để đối soát hoàn tiền bảo hành',resolved_at:now});seller.balance+=w.amount;
+      store.db.ledger.unshift({id:randomUUID(),user_id:seller.id,amount:w.amount,description:`Hủy yêu cầu rút ${w.id} để đối soát`,created_at:now});
+    }
+    const recovered=Math.min(seller.balance,item.seller_net);seller.balance-=recovered;seller.seller_debt=(seller.seller_debt||0)+item.seller_net-recovered;
+    store.db.ledger.unshift({id:randomUUID(),user_id:seller.id,amount:-recovered,description:`Thu hồi doanh thu ${order.number} · ${item.name}`,created_at:now});
+  }
   const buyer = store.db.users.find(u => u.id === order.user_id);
   buyer.balance += dispute.amount;
   store.db.ledger.unshift({id:randomUUID(),user_id:buyer.id,amount:dispute.amount,description:`Hoàn sản phẩm ${order.number} · ${item.name} · ${item.id}`,created_at:now});

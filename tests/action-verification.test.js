@@ -41,7 +41,7 @@ async function fixture(t, options = {}) {
   app.use((req, res, next) => services[replica++ % 2].guard(req, res, next));
   app.use('/auth/action-verification', services[0].router);
   app.post('/seller/withdrawals', (req, res) => { writes++; res.json({ ok: true }); });
-  app.post(['/admin/orders/:id/refund', '/admin/sellers/withdrawals/:id', '/order-chat/:id'], (req, res) => { writes++; res.json({ ok: true }); });
+  app.post(['/admin/orders/:id/refund', '/admin/sellers/withdrawals/:id', '/order-chat/:id', '/thread-chat/:id/refunds'], (req, res) => { writes++; res.json({ ok: true }); });
   app.use((error, req, res, next) => res.status(error.status || 500).json({ error: error.message, code: error.code }));
   const server = app.listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));
@@ -179,4 +179,25 @@ test('direct seller refunds require verified ownership, bind the amount/reason/s
   conversation.can_seller_refund = true;
   const results = await Promise.all([f.request(path, body, { 'X-Action-Proof': proof }), f.request(path, body, { 'X-Action-Proof': proof })]);
   assert.deepEqual(results.map(r => r.status).sort(), [200, 403]); assert.equal(f.stats().writes, 1);
+});
+
+test('batch warranty refund proof binds every selected item, warranty deadline, reason and current session', async t => {
+  const id=randomUUID(),a=randomUUID(),b=randomUUID(),path=`/thread-chat/${id}/refunds`;
+  const body={action:'refund',item_ids:[a,b],reason:'Seller confirms warranty refund for selected products',request_id:randomUUID()};
+  const conversation={viewer_role:'seller',items:[{id:a,name:'First',order_number:'KN-A',amount:10000,warranty_expires_at:'2099-01-01T00:00:00Z',can_refund:true,dispute:null},{id:b,name:'Second',order_number:'KN-B',amount:20000,warranty_expires_at:'2099-01-01T00:00:00Z',can_refund:true,dispute:null}]};
+  const store={query:async q=>q,client:{rpc:async name=>{assert.equal(name,'thread_conversation');return conversation;}}};
+  const f=await fixture(t,{store});
+  assert.equal((await f.request(path,body)).status,403);
+  for(const role of ['admin','customer'])assert.equal((await f.request('/auth/action-verification/start',{path,body},{'X-Fixture-Role':role})).status,403);
+  const pending=await f.start(path,body),proof=await f.verify(pending.challenge,path,body);
+  assert.ok(pending.details.join(' ').includes('KN-A'));assert.ok(pending.details.join(' ').includes('KN-B'));
+  for(const changed of [{...body,item_ids:[a]},{...body,reason:'Changed reason after authenticating'},{...body,request_id:randomUUID()}])assert.equal((await f.request(path,changed,{'X-Action-Proof':proof})).status,403);
+  conversation.items[1].amount++;
+  assert.equal((await f.request(path,body,{'X-Action-Proof':proof})).status,403);conversation.items[1].amount--;
+  conversation.items[1].warranty_expires_at='2099-02-01T00:00:00Z';
+  assert.equal((await f.request(path,body,{'X-Action-Proof':proof})).status,403);conversation.items[1].warranty_expires_at='2099-01-01T00:00:00Z';
+  conversation.items[1].can_refund=false;assert.equal((await f.request(path,body,{'X-Action-Proof':proof})).status,409);conversation.items[1].can_refund=true;
+  assert.equal((await f.request(path,body,{'X-Action-Proof':proof,'X-Fixture-Session':randomUUID()})).status,403);
+  const result=await Promise.all([f.request(path,body,{'X-Action-Proof':proof}),f.request(path,body,{'X-Action-Proof':proof})]);
+  assert.deepEqual(result.map(row=>row.status).sort(),[200,403]);assert.equal(f.stats().writes,1);
 });
