@@ -97,6 +97,7 @@ import { ProductFeedback, RatingLine } from "./ProductFeedback";
 import { productImages } from "../shared/product-images.js";
 import { ProductChatStart } from './ProductMessages';
 import { ledgerDescription } from './ledger-display';
+import { ChatAlerts } from './ChatAlerts';
 
 const Admin = lazy(() => import('./Admin').then(module => ({ default: module.Admin })));
 const Seller = lazy(() => import('./SellerDashboard').then(module => ({ default: module.Seller })));
@@ -169,6 +170,7 @@ export function Modal({
   wide = false,
   className = "",
   style,
+  actions,
 }: {
   title: ReactNode;
   children: ReactNode;
@@ -176,6 +178,7 @@ export function Modal({
   wide?: boolean;
   className?: string;
   style?: CSSProperties;
+  actions?: ReactNode;
 }) {
   const dialogRef = useRef<HTMLElement>(null);
   const closeRef = useRef(close);
@@ -240,6 +243,7 @@ export function Modal({
       >
         <div className="modal-title">
           <h2 id={titleId}>{title}</h2>
+          {actions}
           <button className="icon-button" aria-label="Đóng" onClick={close}>
             <X />
           </button>
@@ -748,6 +752,7 @@ export function App() {
         </footer>
         {authOpen && <AuthModal close={() => setAuthOpen(false)} />}{" "}
       </div>
+      <ChatAlerts />
       </NotificationProvider>
       {/* Keep the email welcome event across the guest-to-account remount. */}
       <OAuthWelcome />

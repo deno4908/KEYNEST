@@ -10,6 +10,13 @@ test('customers chat before purchase, sellers reply in their inbox, and QR image
   expect((await (await request.get('/api/health')).json()).mode).toBe('demo');
   const sellerContext = await browser.newContext();
   await sellerContext.addInitScript(() => localStorage.setItem('kn-academic-notice-dismissed-v1', '1'));
+  let nextSellerRequest = 0;
+  await sellerContext.route('**/api/**', async route => {
+    const now = Date.now(), delay = Math.max(0, nextSellerRequest - now);
+    nextSellerRequest = Math.max(nextSellerRequest, now) + 250;
+    if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+    await route.continue();
+  });
   try {
     const suffix = crypto.randomUUID().slice(0, 8);
     const created = await sellerContext.request.post(`${origin}/api/auth/register`, { headers, data: { legal: accountLegal, name: 'Prechat seller', email: `prechat-${suffix}@example.test`, password: 'PrechatSeller123!' } });
@@ -40,14 +47,23 @@ test('customers chat before purchase, sellers reply in their inbox, and QR image
     await dialog.getByRole('button', { name: 'Gửi tin nhắn', exact: true }).click();
     await expect(dialog.getByRole('log')).toContainText('Mình muốn tư vấn trước khi mua');
     const sellerPage = await sellerContext.newPage();
+    const restored = sellerPage.waitForResponse(response => new URL(response.url()).pathname === '/api/me');
     await sellerPage.goto(`${origin}/seller?tab=messages`);
+    expect((await restored).status()).toBe(200);
     await expect(sellerPage.locator('.product-message-row')).toContainText('Mình muốn tư vấn trước khi mua');
-    await sellerPage.getByRole('button', { name: 'Chat', exact: true }).click();
+    await dialog.getByRole('textbox', { name: 'Tin nhắn', exact: true }).fill('Shop tư vấn giúp mình loại này nhé');
+    await dialog.getByRole('button', { name: 'Gửi tin nhắn', exact: true }).click();
+    const popup = sellerPage.locator('.chat-alert');
+    await expect(popup).toContainText('Shop tư vấn giúp mình loại này nhé');
+    await expect(popup).toContainText('Minh Anh');
+    await sellerPage.screenshot({ path: info.outputPath('seller-incoming-chat-popup.png') });
+    await popup.getByRole('button', { name: 'Mở trò chuyện', exact: true }).click();
     const merchant = sellerPage.getByRole('dialog');
     await expect(merchant.getByRole('status')).toHaveText('Đã kết nối chat trực tiếp');
     await merchant.getByRole('textbox', { name: 'Tin nhắn', exact: true }).fill('Bạn đặt mua qua KEYNEST nhé');
     await merchant.getByRole('button', { name: 'Gửi tin nhắn', exact: true }).click();
     await expect(dialog.getByRole('log')).toContainText('Bạn đặt mua qua KEYNEST nhé');
+    await expect(page.locator('.chat-alert')).toHaveCount(0);
     const normal = await sharp({ create: { width: 80, height: 50, channels: 3, background: '#deb69a' } }).png().toBuffer();
     await dialog.getByLabel('Chọn ảnh đính kèm', { exact: true }).setInputFiles({ name: 'san-pham.png', mimeType: 'image/png', buffer: normal });
     await dialog.getByRole('button', { name: 'Gửi tin nhắn', exact: true }).click();

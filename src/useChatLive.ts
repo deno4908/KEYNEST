@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api } from './api';
+import { api, ApiError } from './api';
 import { publishDataChange } from './dataChanges';
 
 type Pending = { resolve: () => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> };
@@ -13,13 +13,15 @@ export function useChatLive<T>(topic: string | null, owner: string | undefined,
   const latest = useRef({ receive, report });
   latest.current = { receive, report };
   const transport = useRef<{ ws: WebSocket; pending: Map<string, Pending> } | null>(null);
+  const retryNow = useRef<() => void>(() => {});
   useEffect(() => {
     setConnected(false);
     if (!topic || !owner) return;
-    let stopped = false, connecting = false, attempt = 0;
+    let stopped = false, attempt = 0, lastPacket = 0, retryAt = 0;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let handshake: ReturnType<typeof setTimeout> | undefined;
     let controller: AbortController | undefined;
+    let requestTimeout: ReturnType<typeof setTimeout> | undefined;
     const failPending = (message: string) => {
       for (const request of transport.current?.pending.values() || []) {
         clearTimeout(request.timer);
@@ -27,21 +29,28 @@ export function useChatLive<T>(topic: string | null, owner: string | undefined,
       }
       transport.current?.pending.clear();
     };
-    const schedule = () => {
+    const schedule = (immediate = false) => {
       clearTimeout(retry);
       if (stopped) return;
-      retry = setTimeout(() => void open(), Math.min(30000, 1000 * 2 ** Math.min(attempt++, 5)) + Math.random() * 500);
+      const delay = immediate ? 100 : Math.min(8000, 500 * 2 ** Math.min(attempt++, 4)) + Math.random() * 250;
+      retry = setTimeout(() => void open(), Math.max(delay, retryAt - Date.now()));
     };
     const open = async () => {
-      if (stopped || connecting || transport.current) return;
+      if (stopped || controller || transport.current) return;
       if (navigator.onLine === false) { schedule(); return; }
-      connecting = true;
-      controller = new AbortController();
+      const active = new AbortController(); controller = active;
+      requestTimeout = setTimeout(() => active.abort(), 10000);
       try {
-        const response = await api<{ ticket: string; initial?: T }>('/chat/live-ticket', {
-          method: 'POST', body: JSON.stringify({ topic }), signal: controller.signal,
-        });
-        if (stopped) return;
+        const response = await Promise.race([
+          api<{ ticket: string; initial?: T }>('/chat/live-ticket', {
+            method: 'POST', body: JSON.stringify({ topic }), signal: active.signal,
+          }),
+          // The shared session refresh may itself be slow. Bound this attempt
+          // too, rather than waiting indefinitely before fetch sees the signal.
+          new Promise<never>((_, reject) => active.signal.addEventListener('abort', () => reject(new DOMException('Chat connection aborted', 'AbortError')), { once: true })),
+        ]);
+        if (stopped || active.signal.aborted || controller !== active) return;
+        clearTimeout(requestTimeout);
         if (Object.hasOwn(response, 'initial')) latest.current.receive(response.initial as T);
         const { ticket } = response;
         const url = new URL('/api/chat/live', window.location.href);
@@ -49,12 +58,16 @@ export function useChatLive<T>(topic: string | null, owner: string | undefined,
         const ws = new WebSocket(url, ['keynest-chat', `ticket.${ticket}`]);
         const pending = new Map<string, Pending>();
         transport.current = { ws, pending };
-        handshake = setTimeout(() => ws.close(), 15000);
+        lastPacket = Date.now();
+        handshake = setTimeout(() => { if (transport.current?.ws === ws) disconnect(); }, 8000);
         ws.onmessage = event => {
           if (stopped || transport.current?.ws !== ws) return;
+          lastPacket = Date.now();
           try {
             const message = JSON.parse(event.data);
-            if (message.type === 'snapshot') {
+            if (message.type === 'ready' && Object.hasOwn(response, 'initial')) {
+              clearTimeout(handshake); attempt = 0; setConnected(true);
+            } else if (message.type === 'snapshot') {
               clearTimeout(handshake);
               attempt = 0;
               setConnected(true);
@@ -74,28 +87,49 @@ export function useChatLive<T>(topic: string | null, owner: string | undefined,
           } catch { latest.current.report('Không thể đọc cập nhật chat. Vui lòng mở lại cuộc trò chuyện.'); }
         };
         ws.onerror = () => { /* onclose reconnects; drafts stay in the component. */ };
-        ws.onclose = () => {
+        ws.onclose = event => {
           if (stopped || transport.current?.ws !== ws) return;
           clearTimeout(handshake);
           setConnected(false);
           failPending('Kết nối bị ngắt trước khi nhận xác nhận. Kiểm tra tin nhắn sau khi kết nối lại.');
           transport.current = null;
-          schedule();
+          schedule(event.code === 4000);
         };
       } catch (error) {
-        if (!stopped) { latest.current.report((error as Error).message); schedule(); }
-      } finally { connecting = false; }
+        if (!stopped && controller === active) {
+          if (error instanceof ApiError && error.retryAfter) retryAt = Date.now() + error.retryAfter * 1000;
+          latest.current.report(active.signal.aborted ? 'Kết nối chat đang chậm. Đang thử lại…' : (error as Error).message);
+          schedule();
+        }
+      } finally { if (controller === active) { controller = undefined; clearTimeout(requestTimeout); } }
     };
+    const disconnect = () => {
+      controller?.abort(); controller = undefined;
+      clearTimeout(requestTimeout); clearTimeout(handshake);
+      const current = transport.current;
+      failPending('Kết nối bị ngắt trước khi nhận xác nhận. Kiểm tra tin nhắn sau khi kết nối lại.');
+      transport.current = null; setConnected(false);
+      current?.ws.close();
+      schedule(true);
+    };
+    retryNow.current = () => { if (!stopped && Date.now() >= retryAt) { attempt = 0; disconnect(); } };
     const resume = () => {
       if (document.hidden) return;
+      if (Date.now() < retryAt) return;
+      if (transport.current && Date.now() - lastPacket > 12000) { disconnect(); return; }
       if (!transport.current) { clearTimeout(retry); void open(); }
     };
+    const offline = () => { disconnect(); };
+    const watch = setInterval(() => {
+      if (!document.hidden && transport.current && Date.now() - lastPacket > 45000) disconnect();
+    }, 5000);
     const sessionChanged = (event: Event) => {
       if ((event as CustomEvent<string>).detail === '/auth/logout') {
         stopped = true;
         controller?.abort();
         clearTimeout(retry);
         clearTimeout(handshake);
+        clearTimeout(requestTimeout); clearInterval(watch);
         failPending('Bạn đã đăng xuất.');
         transport.current?.ws.close();
         transport.current = null;
@@ -104,17 +138,21 @@ export function useChatLive<T>(topic: string | null, owner: string | undefined,
     };
     void open();
     window.addEventListener('online', resume);
+    window.addEventListener('offline', offline);
     window.addEventListener('focus', resume);
     window.addEventListener('keynest:data-changed', sessionChanged);
     document.addEventListener('visibilitychange', resume);
     return () => {
       stopped = true;
+      retryNow.current = () => {};
       controller?.abort();
       clearTimeout(retry); clearTimeout(handshake);
+      clearTimeout(requestTimeout); clearInterval(watch);
       failPending('Cuộc trò chuyện đã đóng.');
       transport.current?.ws.close();
       transport.current = null;
       window.removeEventListener('online', resume);
+      window.removeEventListener('offline', offline);
       window.removeEventListener('focus', resume);
       window.removeEventListener('keynest:data-changed', sessionChanged);
       document.removeEventListener('visibilitychange', resume);
@@ -139,5 +177,6 @@ export function useChatLive<T>(topic: string | null, owner: string | undefined,
       reject(new Error('Không thể gửi tin nhắn. Vui lòng chờ kết nối lại.'));
     }
   }), []);
-  return { connected, send };
+  const reconnect = useCallback(() => retryNow.current(), []);
+  return { connected, send, reconnect };
 }

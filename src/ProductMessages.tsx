@@ -1,17 +1,30 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
-import { MessageCircle, ChevronRight, RefreshCw } from 'lucide-react';
+import { MessageCircle, ChevronRight, RefreshCw, Inbox, ArrowUpRight } from 'lucide-react';
 import { api, date } from './api';
 import { useStore } from './App';
 import { Avatar } from './Avatar';
-import { OrderChat, OrderChatButton } from './OrderChat';
+import { OrderChat } from './OrderChat';
 import { ChatTradeWarning } from './ChatTradeWarning';
 import { useDataRefresh } from './useDataRefresh';
+import { useChatAlerts, useOrderChatUnread } from './Notifications';
 import './product-messages.css';
 
 type Chat = { id: string; name: string; product_slug: string; peer_name: string; avatar_url?: string; preview?: string; updated_at: string };
 type List = { items: Chat[]; page: number; pages: number; total: number };
+function MessageRow({ chat, selected, open }: { chat: Chat; selected: boolean; open: () => void }) {
+  const unread = useOrderChatUnread(chat.id, 'product');
+  const stamp = new Date(chat.updated_at);
+  const today = stamp.toDateString() === new Date().toDateString();
+  const time = new Intl.DateTimeFormat('vi-VN', today ? { hour: '2-digit', minute: '2-digit' } : { day: '2-digit', month: '2-digit' }).format(stamp);
+  return <button type="button" className={`product-message-row${selected ? ' is-selected' : ''}${unread ? ' is-unread' : ''}`} aria-label={`Mở chat với ${chat.peer_name} về ${chat.name}`} aria-current={selected ? 'true' : undefined} onClick={open}>
+    <Avatar name={chat.peer_name} url={chat.avatar_url} className="product-message-avatar" />
+    <span className="product-message-copy"><span className="product-message-peer"><strong>{chat.peer_name}</strong><time dateTime={chat.updated_at} title={date(chat.updated_at)}>{time}</time></span><span className="product-message-product">{chat.name}</span><span className="product-message-preview">{chat.preview === '' ? 'Ảnh hoặc tệp đính kèm' : chat.preview || 'Bắt đầu cuộc trò chuyện'}</span></span>
+    {unread > 0 && <span className="product-message-badge" aria-label={`${unread} tin nhắn chưa đọc`}>{unread > 99 ? '99+' : unread}</span>}
+    <ChevronRight className="product-message-arrow" size={16} aria-hidden="true" />
+  </button>;
+}
 export function ProductChatStart({ productId, sellerId }: { productId: string; sellerId: string }) {
   const { user, login, ready } = useStore();
   const [busy, setBusy] = useState(false), [chat, setChat] = useState(''), [error, setError] = useState('');
@@ -37,6 +50,9 @@ export function ProductMessages({ embedded = false }: { embedded?: boolean }) {
   const requested = params.get('chat');
   const [page, setPage] = useState(1), [data, setData] = useState<List | null>(null), [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [wide, setWide] = useState(() => window.matchMedia('(min-width:1000px)').matches);
+  const alerts = useChatAlerts();
+  const alertVersion = alerts?.filter(alert => alert.kind === 'product').map(alert => alert.id).join(',');
   const request = useRef<AbortController | null>(null);
   const load = async () => {
     request.current?.abort();
@@ -47,21 +63,27 @@ export function ProductMessages({ embedded = false }: { embedded?: boolean }) {
     finally { if (!controller.signal.aborted) setLoading(false); }
   };
   useLayoutEffect(() => { setData(null); setError(''); void load(); return () => request.current?.abort(); }, [page, user?.id]);
+  useEffect(() => { if (alertVersion !== undefined) void load(); }, [alertVersion]);
+  useEffect(() => {
+    const media = window.matchMedia('(min-width:1000px)');
+    const resize = () => setWide(media.matches);
+    media.addEventListener('change', resize);
+    return () => media.removeEventListener('change', resize);
+  }, []);
   useDataRefresh(load, ['/product-chat', '/notifications/'], { intervalMs: 10000, enabled: !!user });
   const opened = requested && /^[0-9a-f-]{36}$/i.test(requested) ? requested : null;
   return <section className={embedded ? 'product-messages' : 'container page product-messages'}>
-    <header className="product-messages-heading"><div><span className="eyebrow orange">KEYNEST / TIN NHẮN</span><h1>Trao đổi trước khi mua</h1><p>Tư vấn sản phẩm với người bán ngay trên KEYNEST.</p></div>
-      <button type="button" className="icon-button" aria-label="Làm mới tin nhắn" disabled={loading} onClick={() => void load()}><RefreshCw size={18} /></button></header>
-    <ChatTradeWarning />
+    <header className="product-messages-heading"><div><span className="eyebrow orange">KẾT NỐI TRÊN KEYNEST</span><h1>Tin nhắn<span>.</span></h1><p>Hỏi thêm về sản phẩm, nhận tư vấn từ người bán.</p></div><Link className="product-messages-browse" to="/catalog">Khám phá sản phẩm<ArrowUpRight size={16} /></Link></header>
+    {!(wide && opened) && <ChatTradeWarning />}
     {error && <p className="form-error" role="alert">{error}</p>}
-    {!data && loading && <p role="status">Đang tải tin nhắn…</p>}
-    {data && !data.items.length && <div className="panel product-messages-empty"><MessageCircle size={32} /><h2>Chưa có cuộc trò chuyện</h2><p>Mở trang sản phẩm và chọn “Chat trước khi mua” để bắt đầu.</p><Link className="button button-outline" to="/catalog">Khám phá sản phẩm <ChevronRight size={16} /></Link></div>}
-    <div className="product-messages-list">{data?.items.map(chat => <article className="panel product-message-row" key={chat.id}>
-      <Avatar name={chat.peer_name} url={chat.avatar_url} className="product-message-avatar" />
-      <div className="product-message-copy"><strong>{chat.peer_name}</strong><Link to={`/products/${encodeURIComponent(chat.product_slug)}`}>{chat.name}</Link><p>{chat.preview || 'Chưa có tin nhắn'}</p><time dateTime={chat.updated_at}>{date(chat.updated_at)}</time></div>
-      <OrderChatButton itemId={chat.id} kind="product" label="Chat" />
-    </article>)}</div>
-    {data && data.pages > 1 && <nav className="product-message-pages" aria-label="Phân trang cuộc trò chuyện"><button className="button button-outline" disabled={page <= 1} onClick={() => setPage(page - 1)}>Trước</button><span>{page}/{data.pages}</span><button className="button button-outline" disabled={page >= data.pages} onClick={() => setPage(page + 1)}>Sau</button></nav>}
-    {opened && createPortal(<OrderChat itemId={opened} kind="product" close={() => { const next = new URLSearchParams(params); next.delete('chat'); setParams(next, { replace: true }); }} />, document.body)}
+    <div className="product-messages-workspace">
+      <div className="product-messages-sidebar"><div className="product-messages-list-heading"><h2><Inbox size={18} />Cuộc trò chuyện{data && <span>{data.total}</span>}</h2><button type="button" className="icon-button" aria-label="Làm mới tin nhắn" disabled={loading} onClick={() => void load()}><RefreshCw size={16} className={loading ? 'order-chat-spinner' : ''} /></button></div>
+        {!data && loading && <p role="status" className="product-messages-loading">Đang tải tin nhắn…</p>}
+        {data && !data.items.length && <div className="product-messages-empty"><MessageCircle size={28} /><h2>Chưa có cuộc trò chuyện</h2><p>Chọn “Chat trước khi mua” ở trang sản phẩm để bắt đầu.</p><Link to="/catalog">Tìm sản phẩm<ChevronRight size={15} /></Link></div>}
+        <div className="product-messages-list">{data?.items.map(chat => <MessageRow key={chat.id} chat={chat} selected={opened === chat.id} open={() => { const next = new URLSearchParams(params); next.set('chat', chat.id); setParams(next, { replace: true }); }} />)}</div>
+        {data && data.pages > 1 && <nav className="product-message-pages" aria-label="Phân trang cuộc trò chuyện"><button disabled={page <= 1} onClick={() => setPage(page - 1)}>Trước</button><span>{page}/{data.pages}</span><button disabled={page >= data.pages} onClick={() => setPage(page + 1)}>Sau</button></nav>}
+      </div>
+      <div className="product-messages-detail">{opened ? <OrderChat key={opened} itemId={opened} kind="product" inline={wide} close={() => { const next = new URLSearchParams(params); next.delete('chat'); setParams(next, { replace: true }); }} /> : <div className="product-messages-welcome"><span><MessageCircle size={35} strokeWidth={1.4} /></span><small>HỘP THƯ CỦA BẠN</small><h2>Cuộc trò chuyện bắt đầu từ đây.</h2><p>Chọn một cuộc trò chuyện để xem tin nhắn<br />và trao đổi trực tiếp về sản phẩm.</p><span className="product-messages-welcome-note">Mọi trao đổi được lưu ngay trên KEYNEST</span></div>}</div>
+    </div>
   </section>;
 }

@@ -153,7 +153,8 @@ test('order chat shows ticket history before a slow socket snapshot and keeps th
     sales: [{ id: itemId, name: initial.name, variant_name: initial.variant_name, price: 10000, quantity: 1, delivery: 'manual',
       order: { number: initial.order_number, status: 'processing', created_at: now, customer_note: '' } }],
   } }));
-  await page.route('**/api/chat/live-ticket', route => {
+    await page.route('**/api/chat/live-ticket', route => {
+    if (route.request().postDataJSON().topic === 'inbox') return route.fulfill({ status: 403, json: { error: 'Inbox excluded from this transport fixture' } });
     expect(route.request().postDataJSON().topic).toBe(`order:${itemId}`);
     return route.fulfill({ json: { ticket: 'preview-ticket', initial } });
   });
@@ -168,6 +169,9 @@ test('order chat shows ticket history before a slow socket snapshot and keeps th
   await draft.fill('Preserve my draft while connecting');
   await expect(dialog.getByRole('button', { name: 'Gửi tin nhắn', exact: true })).toBeDisabled();
   await expect.poll(() => !!socket).toBe(true);
+  socket!.send(JSON.stringify({ type: 'ready' }));
+  await expect(dialog.getByRole('status')).toHaveText('Đã kết nối chat trực tiếp');
+  await expect(dialog.getByRole('button', { name: 'Gửi tin nhắn', exact: true })).toBeEnabled();
   socket!.send(JSON.stringify({ type: 'snapshot', data: { ...initial,
     messages: [...initial.messages, { id: 'missed', body: 'Message received during handshake', role: 'customer', created_at: now }] } }));
   await expect(dialog.getByRole('status')).toHaveText('Đã kết nối chat trực tiếp');

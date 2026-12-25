@@ -44,6 +44,7 @@ function observe(ws) {
   };
 }
 const ready = ws => new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
+const snapshot = stream => stream.messages.find(message => message.type === 'snapshot').data;
 const denied = ws => new Promise((resolve, reject) => {
   ws.once('unexpected-response', (request, response) => { response.resume(); ws.terminate(); resolve(response.statusCode); });
   ws.on('error', () => {});
@@ -108,10 +109,10 @@ test('real HTTP authentication and bidirectional order/support WebSocket deliver
   const otherStream = await connect(`order:${otherItem}`, buyerSession.cookie);
   await t.test('HTTP and live snapshots use the same current buyer and seller identities', async () => {
     const expected = { customer: { name: 'Current buyer', avatar_url: '/api/media/buyer.webp' }, seller: { name: 'Current shop', avatar_url: '/api/media/seller.webp' } };
-    assert.deepEqual(buyerStream.messages[0].data.participants, expected);
-    assert.deepEqual(sellerStream.messages[0].data.participants, expected);
+    assert.deepEqual(snapshot(buyerStream).participants, expected);
+    assert.deepEqual(snapshot(sellerStream).participants, expected);
     assert.deepEqual((await request(`/order-chat/${itemId}`, undefined, sellerSession.cookie)).data.participants, expected);
-    assert.equal(buyerStream.messages[0].data.seller_name, 'Current shop');
+    assert.equal(snapshot(buyerStream).seller_name, 'Current shop');
   });
   await t.test('tickets are single-use and upgrades check Origin independently', async () => {
     const ticket = await issue(`order:${itemId}`, buyerSession.cookie);
@@ -124,6 +125,7 @@ test('real HTTP authentication and bidirectional order/support WebSocket deliver
     socket.terminate();
   });
   const first = { action: 'message', body: 'Buyer to seller over WebSocket', request_id: randomUUID() };
+  const sellerInbox = await connect('inbox', sellerSession.cookie), outsiderInbox = await connect('inbox', outsiderSession.cookie);
   await t.test('prepurchase HTTP opening and real socket rooms isolate buyers and return immediate receipt counters', async () => {
     const product = { id: randomUUID(), seller_id: seller.id, active: true, review_status: 'approved', name: 'Before purchase', slug: 'before-purchase' };
     store.db.products.push(product); store.save();
@@ -137,18 +139,27 @@ test('real HTTP authentication and bidirectional order/support WebSocket deliver
     const input = { action: 'message', body: 'Question without checkout', request_id: randomUUID() };
     assert.equal((await customer.send(input)).type, 'result');
     await merchant.wait(message => message.type === 'snapshot' && message.data.messages.some(row => row.body === input.body));
+    const alert = await sellerInbox.wait(message => message.type === 'snapshot' && message.data.chat_alerts.some(row => row.preview === input.body));
+    assert.deepEqual(alert.data.chat_alerts.find(row => row.preview === input.body), {
+      id: `product-chat:${store.db.product_chat_messages.find(row => row.request_id === input.request_id).id}`, kind: 'product', conversation_id: chat,
+      context: product.name, sender_name: buyer.name, sender_avatar: buyer.avatar_url, preview: input.body,
+      created_at: store.db.notifications.find(row => row.id === `product-chat:${store.db.product_chat_messages.find(row => row.request_id === input.request_id).id}`).created_at,
+    });
     const mid = store.db.product_chat_messages.find(row => row.request_id === input.request_id).id;
     assert.equal((await request('/notifications?chat_counts=1', undefined, sellerSession.cookie)).data.product_chat_unread[chat], 1);
     assert.equal((await request(`/product-chat/${chat}/read`, { message_ids: [mid] }, outsiderSession.cookie)).status, 403);
     const receipt = await request(`/product-chat/${chat}/read`, { message_ids: [mid] }, sellerSession.cookie);
     assert.equal(receipt.status, 200); assert.equal(receipt.data.inbox.product_chat_unread[chat], undefined);
     assert.equal(receipt.data.inbox.unread_count >= 0, true);
+    await sellerInbox.wait(message => message.type === 'snapshot' && message.data.product_chat_unread[chat] === undefined && !message.data.chat_alerts.some(row => row.conversation_id === chat), sellerInbox.messages.length - 1);
     assert.equal(store.db.orders.length, ordersBefore);
     customer.ws.terminate(); merchant.ws.terminate();
   });
   await t.test('messages persist, reach both peers with their own permissions and stay in their room', async () => {
     assert.equal((await buyerStream.send(first)).type, 'result');
     const received = await sellerStream.wait(message => message.type === 'snapshot' && message.data.messages.some(row => row.body === first.body));
+    await sellerInbox.wait(message => message.type === 'snapshot' && message.data.chat_alerts.some(row => row.preview === first.body && row.kind === 'order' && row.conversation_id === itemId));
+    assert.ok(outsiderInbox.messages.every(message => message.type !== 'snapshot' || message.data.chat_alerts.length === 0));
     assert.equal(received.data.viewer_role, 'seller');
     assert.equal(buyerStream.messages.at(-2).data.viewer_role, 'customer');
     assert.equal((await buyerStream.send(first)).type, 'result');
@@ -183,7 +194,7 @@ test('real HTTP authentication and bidirectional order/support WebSocket deliver
     }
     assert.equal(JSON.stringify(store.db.users.map(user => [user.id, user.balance])), balances);
     const admin = await connect(`order:${itemId}`, adminSession.cookie);
-    assert.equal(admin.messages[0].data.can_message, false);
+    assert.equal(snapshot(admin).can_message, false);
     const count = store.db.seller_chat_messages.length;
     assert.equal((await admin.send({ ...first, request_id: randomUUID() })).status, 403);
     assert.equal((await buyerStream.send({ action: 'message', body: 'x'.repeat(3001), request_id: randomUUID() })).status, 400);
@@ -196,7 +207,7 @@ test('real HTTP authentication and bidirectional order/support WebSocket deliver
     sellerStream.ws.terminate();
     await buyerStream.send({ ...first, body: 'Sent while seller offline', request_id: randomUUID() });
     const reconnected = await connect(`order:${itemId}`, sellerSession.cookie);
-    assert.ok(reconnected.messages[0].data.messages.some(row => row.body === 'Sent while seller offline'));
+    assert.ok(snapshot(reconnected).messages.some(row => row.body === 'Sent while seller offline'));
   });
   await t.test('support conversations push both ways and never expose another customer tickets', async () => {
     const ticket = store.createTicket(buyer.id, { order_id: orderId, subject: 'Live support', message: 'Please help with order' });
@@ -219,13 +230,18 @@ test('real HTTP authentication and bidirectional order/support WebSocket deliver
     assert.ok(!buyerStream.messages.slice(until).some(message => message.type === 'snapshot'));
     assert.equal((await issue(`order:${itemId}`, buyerSession.cookie)).status, 401);
   });
+  await t.test('inbox transport cannot execute conversation writes', async () => {
+    const count = store.db.seller_chat_messages.length;
+    assert.equal((await sellerInbox.send({ action: 'message', body: 'Cannot send through inbox', request_id: randomUUID() })).status, 403);
+    assert.equal(store.db.seller_chat_messages.length, count);
+  });
 });
 
 test('transport bounds writes, renews idle sessions, and does not poll data while idle', async t => {
   let reads = 0, writes = 0;
   const hub = createChatLive({ origin, authorize: async () => ({ id: 'test-user' }),
     load: async () => { reads++; return []; }, command: async () => { writes++; },
-    writeLimit: 2, lifetimeMs: 2000, heartbeatMs: 50, ticketMs: 500 });
+    writeLimit: 2, lifetimeMs: 5000, heartbeatMs: 1000, ticketMs: 500 });
   const server = httpServer(); hub.attach(server); server.listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));
   const url = `ws://127.0.0.1:${server.address().port}/api/chat/live`;
@@ -234,7 +250,9 @@ test('transport bounds writes, renews idle sessions, and does not poll data whil
   const stream = observe(new WebSocket(url, ['keynest-chat', `ticket.${ticket.ticket}`], { origin }));
   await ready(stream.ws); await stream.wait(message => message.type === 'snapshot');
   const initialReads = reads;
-  await new Promise(resolve => setTimeout(resolve, 125));
+  // Observe a real heartbeat. A 50 ms deadline tests scheduler contention
+  // rather than idle database behavior on busy CI/developer machines.
+  await stream.wait(message => message.type === 'heartbeat');
   assert.equal(reads, initialReads, 'heartbeats must not fetch conversations');
   await stream.send({ body: 'first' }); await stream.send({ body: 'second' });
   assert.equal((await stream.send({ body: 'third' })).status, 429);
@@ -246,8 +264,28 @@ test('transport bounds writes, renews idle sessions, and does not poll data whil
   assert.equal(await denied(new WebSocket(url, ['keynest-chat', `ticket.${expired.ticket}`], { origin })), 401);
 });
 
+test('a committed command snapshot is reused without an extra history read', async t => {
+  let reads = 0;
+  const hub = createChatLive({ origin, authorize: async () => ({ id: 'snapshot-user' }),
+    load: async () => { reads++; return { messages: [] }; },
+    command: async () => ({ data: { messages: ['Committed message'] } }),
+  });
+  const server = httpServer(); hub.attach(server); server.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  t.after(async () => { hub.close(); await new Promise(resolve => server.close(resolve)); });
+  const ticket = await hub.issue('tickets', { id: 'snapshot-user' }, {});
+  const stream = observe(new WebSocket(`ws://127.0.0.1:${server.address().port}/api/chat/live`, ['keynest-chat', `ticket.${ticket.ticket}`], { origin }));
+  await ready(stream.ws); await stream.wait(message => message.type === 'snapshot');
+  assert.equal(reads, 2);
+  assert.equal((await stream.send({ body: 'Committed message' })).type, 'result');
+  assert.equal(reads, 2);
+  assert.deepEqual(stream.messages.filter(message => message.type === 'snapshot').at(-1).data.messages, ['Committed message']);
+});
+
 test('tickets supply authorized history early, Upgrade catches missed messages without duplicate session verification', async t => {
   let version = 1, reads = 0, checks = 0, revoked = false;
+  let releaseCatchup;
+  const catchup = new Promise(resolve => { releaseCatchup = resolve; });
   const user = { id: 'early-history-user' };
   const hub = createChatLive({ origin,
     authorize: async () => {
@@ -255,7 +293,7 @@ test('tickets supply authorized history early, Upgrade catches missed messages w
       if (revoked) throw Object.assign(new Error('Session revoked'), { status: 401 });
       return user;
     },
-    load: async (topic, viewer) => { reads++; return { viewer: viewer.id, version }; },
+    load: async (topic, viewer) => { if (++reads === 2) await catchup; return { viewer: viewer.id, version }; },
     command: async () => {},
   });
   const server = httpServer(); hub.attach(server); server.listen(0, '127.0.0.1');
@@ -268,6 +306,9 @@ test('tickets supply authorized history early, Upgrade catches missed messages w
   const stream = observe(new WebSocket(`ws://127.0.0.1:${server.address().port}/api/chat/live`,
     ['keynest-chat', `ticket.${ticket.ticket}`], { origin }));
   await ready(stream.ws);
+  await stream.wait(message => message.type === 'ready');
+  assert.ok(!stream.messages.some(message => message.type === 'snapshot'), 'the authenticated ready signal does not wait for another database history read');
+  releaseCatchup();
   const first = await stream.wait(message => message.type === 'snapshot');
   assert.deepEqual(first.data, { viewer: user.id, version: 2 });
   assert.equal(checks, 1, 'Upgrade already verified the session for the first delivery');

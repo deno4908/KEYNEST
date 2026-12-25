@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { AppError } from './security.js';
 
 export const chatTopic = z.union([
-  z.literal('seller-support'), z.literal('tickets'),
+  z.literal('seller-support'), z.literal('tickets'), z.literal('inbox'),
   z.string().regex(/^order:[0-9a-f-]{36}$/).refine(value => z.uuid().safeParse(value.slice(6)).success),
   z.string().regex(/^product:[0-9a-f-]{36}$/).refine(value => z.uuid().safeParse(value.slice(8)).success),
 ]);
@@ -83,6 +83,7 @@ export function createChatLive({ origin, authorize, load, command, checkUpgrade 
     ws.on('error', () => ws.terminate());
     ws.on('pong', () => { client.alive = true; });
     ws.on('close', () => { clearTimeout(expiry); clients.delete(client); });
+    send(client, { type: 'ready' }); // Upgrade already revalidated this session.
     ws.on('message', (bytes, binary) => {
       let message;
       try {
@@ -95,15 +96,18 @@ export function createChatLive({ origin, authorize, load, command, checkUpgrade 
         return;
       }
       enqueue(client, async () => {
+        if (client.topic === 'inbox') throw new AppError('Kênh thông báo chỉ được đọc.', 403);
         spend(client.uid, 'writes', writeLimit, 60000);
         if (['tickets','seller-support'].includes(client.topic)) spend(client.uid, 'support-writes', 15, 900000);
         const user = await userFor(client);
-        await command(client.topic, user, message.input);
+        const result = await command(client.topic, user, message.input);
+        for (const uid of result?.recipients || [])
+          for (const peer of clients) if (peer.topic === 'inbox' && peer.uid === uid) refresh(peer);
         // Notify peers even if the sender's subsequent snapshot read fails.
         invalidate(/^(order|product):/.test(client.topic) ? client.topic : 'support', client);
         if (client.topic.startsWith('order:')) invalidate('support');
         // Persist before acknowledgement. A disconnect never triggers an automatic resend.
-        send(client, { type: 'snapshot', data: await load(client.topic, user) });
+        send(client, { type: 'snapshot', data: result?.data ?? await load(client.topic, user) });
         send(client, { type: 'result', id: message.id });
       }, message.id);
     });
@@ -115,6 +119,7 @@ export function createChatLive({ origin, authorize, load, command, checkUpgrade 
       if (!client.alive) { client.ws.terminate(); continue; }
       client.alive = false;
       client.ws.ping();
+      send(client, { type: 'heartbeat' });
     }
   }, heartbeatMs);
   heartbeat.unref?.();
@@ -133,6 +138,9 @@ export function createChatLive({ origin, authorize, load, command, checkUpgrade 
       return { ticket: token, initial };
     },
     invalidate,
+    invalidateUser(uid, topic = 'inbox') {
+      for (const client of clients) if (client.uid === uid && client.topic === topic) refresh(client);
+    },
     attach(server) {
       const upgrade = async (request, socket, head) => {
         const reject = status => { if (!socket.destroyed) socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`); };

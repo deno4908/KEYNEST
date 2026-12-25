@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useId, useRef, useState } from "react";
-import type { CSSProperties } from 'react';
+import type { ComponentProps, CSSProperties } from 'react';
 import { createPortal } from "react-dom";
 import { api, ApiError, date, money, post, statuses } from "./api";
 import { Modal, useStore } from "./App";
@@ -100,16 +100,26 @@ export function OrderChatButton({
     </>
   );
 }
+function ChatFrame({ inline, ...props }: ComponentProps<typeof Modal> & { inline: boolean }) {
+  const titleId = useId();
+  if (!inline) return createPortal(<Modal {...props} />, document.body);
+  return <section className={`modal order-chat-inline ${props.className}`} role="region" aria-labelledby={titleId}>
+    <header className="modal-title"><h2 id={titleId}>{props.title}</h2>{props.actions}<button type="button" className="icon-button" aria-label="Đóng cuộc trò chuyện" onClick={props.close}><X size={20} /></button></header>
+    {props.children}
+  </section>;
+}
 export function OrderChat({
   itemId,
   close,
   admin = false,
   kind = 'order',
+  inline = false,
 }: {
   itemId: string;
   close: () => void;
   admin?: boolean;
   kind?: 'order' | 'product';
+  inline?: boolean;
 }) {
   const { user } = useStore();
   const [data, setData] = useState<Conversation | null>(null),
@@ -332,17 +342,24 @@ export function OrderChat({
     catch { setError('Không thể sao chép. Bạn có thể chọn mã đơn trong phần thông tin.'); }
   };
   return (
-    <Modal
+    <ChatFrame inline={inline}
       className={`order-chat-modal${requesting ? ' order-chat-refund' : ''}${viewport && viewport.height < 560 ? ' order-chat-compact' : ''}${viewport?.keyboard ? ' order-chat-keyboard-open' : ''}`}
       style={viewport ? { '--order-chat-height': `${viewport.height}px`, '--order-chat-top': `${viewport.top}px` } as CSSProperties : undefined}
       title={<span className="order-chat-heading">
         {requesting ? <span className="order-chat-heading-icon" aria-hidden="true"><RotateCcw size={23} /></span> : <Avatar name={peer.name} url={peer.avatar_url} className="order-chat-heading-icon order-chat-heading-avatar" />}
-        <span className="order-chat-heading-copy"><span>{requesting ? viewerRole === 'seller' ? 'Hoàn tiền cho người mua' : 'Yêu cầu hoàn tiền' : readOnly ? 'Theo dõi cuộc trò chuyện' : peer.name}</span><small>{requesting ? 'Hỗ trợ xử lý đơn hàng' : readOnly ? `${buyerPerson.name} · ${sellerPerson.name}` : `${viewerRole === 'seller' ? 'Người mua' : 'Người bán'} · ${kind === 'product' ? 'Tư vấn trước khi mua' : 'Trao đổi về đơn hàng'}`}</small></span>
+        <span className="order-chat-heading-copy"><span>{requesting ? viewerRole === 'seller' ? 'Hoàn tiền cho người mua' : 'Yêu cầu hoàn tiền' : readOnly ? 'Theo dõi cuộc trò chuyện' : peer.name}</span>
+          <small className={`order-chat-connection${live.connected ? ' is-connected' : ''}`} role="status"><span aria-hidden="true" />{live.connected ? 'Đã kết nối chat trực tiếp' : 'Đang kết nối lại chat…'}</small>
+        </span>
       </span>}
+      actions={!requesting && <div className="order-chat-toolbar-actions">
+        {!live.connected && <button type="button" className="icon-button order-chat-reconnect" aria-label="Kết nối lại chat" title="Kết nối lại chat" onClick={live.reconnect}><RotateCcw size={17} /></button>}
+        <button type="button" className={`icon-button${searchOpen ? ' is-active' : ''}`} disabled={!data} aria-label="Tìm tin nhắn" title="Tìm tin nhắn" aria-expanded={searchOpen} aria-controls={searchId} onClick={() => { setSearchOpen(!searchOpen); setQuery(''); }}><Search size={18} /></button>
+        {kind === 'order' && <button type="button" className={`icon-button${detailsOpen ? ' is-active' : ''}`} disabled={!data} aria-label="Thông tin đơn hàng" title="Thông tin đơn hàng" aria-expanded={detailsOpen} aria-controls={detailsId} onClick={() => setDetailsOpen(!detailsOpen)}><Info size={18} /></button>}
+      </div>}
       close={() => !busy && close()}
     >
       <div className="order-chat-context">
-        <div className="order-chat-intro"><Package size={19} /><div><span>{kind === 'product' ? 'SẢN PHẨM' : 'ĐƠN HÀNG'}</span><strong>{data ? kind === 'product' ? data.name : `${data.order_number} · ${data.name}` : 'Đang tải cuộc trò chuyện…'}</strong></div></div>
+        <div className="order-chat-intro"><Package size={19} /><div><span>{kind === 'product' ? 'TƯ VẤN TRƯỚC KHI MUA' : 'TRAO ĐỔI VỀ ĐƠN HÀNG'}</span><strong>{data ? kind === 'product' ? data.name : `${data.order_number} · ${data.name}` : 'Đang tải cuộc trò chuyện…'}</strong></div></div>
         {data && kind === 'order' && <span className={`order-chat-order-status${data.order_status === 'completed' ? ' is-completed' : ''}`}>{statuses[data.order_status] || data.order_status}</span>}
       </div>
       <ChatTradeWarning />
@@ -351,13 +368,6 @@ export function OrderChat({
           {error}
         </p>
       )}
-      <div className="order-chat-toolbar">
-        <p className={`order-chat-connection${live.connected ? ' is-connected' : ''}`} role="status"><span aria-hidden="true" />{live.connected ? 'Đã kết nối chat trực tiếp' : 'Đang kết nối lại chat…'}</p>
-        <div className="order-chat-toolbar-actions">
-          {!requesting && <button type="button" className={`icon-button${searchOpen ? ' is-active' : ''}`} disabled={!data} aria-label="Tìm tin nhắn" title="Tìm tin nhắn" aria-expanded={searchOpen} aria-controls={searchId} onClick={() => { setSearchOpen(!searchOpen); setQuery(''); }}><Search size={18} /></button>}
-          {kind === 'order' && <button type="button" className={`icon-button${detailsOpen ? ' is-active' : ''}`} disabled={!data} aria-label="Thông tin đơn hàng" title="Thông tin đơn hàng" aria-expanded={detailsOpen} aria-controls={detailsId} onClick={() => setDetailsOpen(!detailsOpen)}><Info size={18} /></button>}
-        </div>
-      </div>
       {!data && <div className="order-chat-loading"><LoaderCircle size={28} className="order-chat-spinner" /><strong>Đang tải cuộc trò chuyện</strong><p>Thông tin {kind === 'product' ? 'sản phẩm' : 'đơn'} và lịch sử tin nhắn sẽ xuất hiện tại đây.</p></div>}
       {data && <div className={`order-chat-workspace${detailsOpen ? ' has-details' : ''}`}>
         <div className="order-chat-main">
@@ -373,6 +383,7 @@ export function OrderChat({
             ref={logRef}
             onScroll={() => { const el = logRef.current; if (el) { const near = el.scrollHeight - el.scrollTop - el.clientHeight < 60; followLatest.current = near; setAwayFromLatest(!near); if (near) setUnreadCount(0); } }}
             role="log"
+            data-chat-topic={`${kind}:${itemId}`}
             aria-label={kind === 'product' ? 'Tin nhắn sản phẩm' : 'Tin nhắn đơn hàng'}
             aria-live="polite"
           >
@@ -617,6 +628,6 @@ export function OrderChat({
           <p className="order-chat-safety-note">Không chia sẻ mật khẩu hoặc mã OTP trong cuộc trò chuyện.</p>
         </aside>}
       </div>}
-    </Modal>
+    </ChatFrame>
   );
 }

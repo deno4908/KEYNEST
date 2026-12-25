@@ -8,18 +8,103 @@
 .order-chat-compact > .chat-trade-warning > p { font-size:10px; line-height:1.3; }
 .order-chat-compact > .chat-trade-warning > svg { width:13px; height:13px; }
 .order-chat-keyboard-open > .chat-trade-warning > p { font-size:9px; line-height:1.25; }
-.product-messages-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:18px; margin-bottom:20px; }
-.product-messages-heading h1 { margin:8px 0; font-size:clamp(23px,4vw,34px); }
-.product-messages-heading p { margin:0; color:#a7a8b4; }
-.product-messages-list { display:grid; gap:12px; margin-top:20px; }
-.product-message-row { display:flex; align-items:center; gap:16px; padding:20px; min-width:0; }
-.product-message-avatar { display:grid; place-items:center; flex-shrink:0; width:46px; height:46px; border-radius:14px; overflow:hidden; background:#47342b; color:#e7c9b0; }
-.product-message-copy { display:grid; gap:6px; flex:1; min-width:0; }
-.product-message-copy > strong { font-size:14px; overflow-wrap:anywhere; }
-.product-message-copy > a { color:#dfb092; font-size:12px; overflow-wrap:anywhere; }
-.product-message-copy > p { margin:0; color:#a9aab6; font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.product-message-copy > time { font-size:10px; color:#898b9b; }
-.product-messages-empty { display:grid; justify-items:center; gap:12px; text-align:center; padding:40px 20px; margin:20px 0; }
-.product-messages-empty h2,.product-messages-empty p { margin:0; }
-.product-message-pages { display:flex; align-items:center; justify-content:center; gap:16px; margin-top:20px; }
-@media(max-width:600px) { .product-message-row { padding:15px; gap:12px; flex-wrap:wrap; } .product-message-copy { min-width:calc(100% - 70px); } .product-message-row .order-chat-trigger { margin-left:58px; } .product-messages-heading p { font-size:12px; } }
+.product-messages { min-width:0; }
+.product-messages.page { padding-block:28px; }
+.product-messages-heading { display:flex; align-items:center; justify-content:space-between; gap:18px; margin-bottom:24px; }
+.product-messages-heading .eyebrow { font-size:9px; letter-spacing:1.6px; }
+.product-messages-heading h1 { margin:7px 0 9px; font-size:clamp(28px,4vw,38px); font-weight:600; letter-spacing:-1.3px; }
+.product-messages-heading h1 > span { color:#df8964; }
+.product-messages-heading p { margin:0; color:#999da5; font-size:12px; line-height:1.7; }
+.product-messages-browse { display:flex; align-items:center; gap:8px; color:#d9a78c; font-size:12px; }
+.product-messages > .chat-trade-warning { margin-bottom:18px; border:0; padding:0 2px; background:transparent; color:#9d9990; }
+.product-messages-workspace { display:grid; grid-template-columns:350px minmax(0,1fr); min-width:0; height:min(780px,calc(100dvh - 390px)); min-height:420px; border:1px solid #ffffff14; border-radius:18px; overflow:hidden; background:#18191b; box-shadow:0 20px 65px #0000001a; }
+.product-messages-sidebar { display:flex; flex-direction:column; min-height:0; min-width:0; border-right:1px solid #ffffff0d; background:#1b1c1e; }
+.product-messages-list-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:18px; flex-shrink:0; border-bottom:1px solid #ffffff0a; }
+.product-messages-list-heading h2 { display:flex; align-items:center; gap:9px; margin:0; font-size:13px; font-weight:500; color:#dcdde1; }
+.product-messages-list-heading h2 > svg { color:#969ba5; }
+.product-messages-list-heading h2 > span { display:grid; place-items:center; padding:2px 7px; min-width:22px; border-radius:6px; background:#ffffff07; color:#91969f; font-size:10px; }
+.product-messages-list-heading > button { width:32px; height:32px; color:#999ea7; border-radius:8px; }
+.product-messages-list { display:flex; flex-direction:column; gap:4px; padding:8px; min-height:0; overflow:auto; scrollbar-width:thin; scrollbar-color:#41434e transparent; }
+.product-message-row { position:relative; display:flex; align-items:center; gap:12px; width:100%; min-width:0; padding:17px 12px; text-align:left; border:1px solid transparent; border-radius:11px; background:transparent; color:inherit; font:inherit; cursor:pointer; }
+.product-message-row:hover { background:#ffffff04; }
+.product-message-row.is-selected { background:#cf896214; border-color:#cf896224; }
+.product-message-row:focus-visible { outline:2px solid #dfa685; outline-offset:-2px; }
+.product-message-avatar { display:grid; place-items:center; flex-shrink:0; width:42px; height:42px; border:1px solid #ffffff0d; border-radius:50%; overflow:hidden; background:#47342b; color:#e7c9b0; font-size:13px; }
+.product-message-copy { display:flex; flex-direction:column; gap:6px; flex:1; min-width:0; }
+.product-message-peer { display:flex; align-items:center; gap:10px; }
+.product-message-peer > strong { flex:1; min-width:0; font-size:14px; font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#d4d5da; }
+.product-message-peer > time { flex-shrink:0; font-size:11px; color:#7e8590; }
+.product-message-product { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; color:#b69684; }
+.product-message-preview { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#8c929d; font-size:13px; line-height:1.6; }
+.is-unread .product-message-peer > strong { color:#fff1e9; font-weight:600; }
+.is-unread .product-message-preview { color:#c1c4cb; }
+.product-message-badge { position:absolute; right:13px; bottom:15px; display:grid; place-items:center; min-width:19px; height:19px; padding:0 5px; border-radius:20px; color:#fff; background:#bd6248; font-size:9px; font-weight:600; }
+.product-message-row.is-unread .product-message-preview { padding-right:24px; }
+.product-message-arrow { display:none; color:#80858f; flex-shrink:0; }
+.product-messages-empty { display:grid; justify-items:center; gap:12px; text-align:center; padding:48px 24px; color:#9298a3; }
+.product-messages-empty > svg { color:#b28c76; }
+.product-messages-empty h2 { margin:0; font-size:14px; font-weight:500; color:#cdd0d6; }
+.product-messages-empty p { margin:0; font-size:11px; line-height:1.9; }
+.product-messages-empty a { display:flex; align-items:center; gap:6px; margin-top:5px; color:#e3a080; font-size:11px; }
+.product-message-pages { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 18px; margin-top:auto; border-top:1px solid #ffffff0a; font-size:10px; color:#888e98; }
+.product-message-pages > button { min-height:32px; padding:5px 10px; border:1px solid #ffffff15; border-radius:7px; background:transparent; color:#b8bdc5; font:inherit; cursor:pointer; }
+.product-message-pages > button:disabled { opacity:.4; cursor:default; }
+.product-messages-detail { display:flex; min-width:0; min-height:0; }
+.product-messages-detail > .modal.order-chat-inline { position:static; width:100%; max-width:none; height:100%; max-height:none; min-width:0; margin:0; padding:0; display:flex; flex-direction:column; overflow:hidden; border:0; border-radius:0; background:#171819; box-shadow:none; }
+.order-chat-inline .order-chat-context { padding-block:9px; }
+.order-chat-inline .order-chat-context .order-chat-intro > svg { width:16px; }
+.order-chat-inline .order-chat-heading-icon { width:38px; height:38px; }
+.order-chat-inline .order-chat-heading-copy > span { font-size:15px; }
+.order-chat-inline .order-chat-heading-copy > small { font-size:11px; }
+.order-chat-inline .order-chat-heading { gap:11px; }
+.modal.order-chat-inline > .modal-title { padding:12px 18px; min-height:69px; }
+.order-chat-inline .order-chat-compose-area { display:flex; align-items:stretch; padding:14px 18px; }
+.order-chat-inline .order-chat-composer-footer { gap:10px; }
+.order-chat-inline .order-chat-composer-footer > small { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+.order-chat-inline .order-chat-messages { padding:20px; }
+.product-messages-welcome { display:flex; flex-direction:column; align-items:center; justify-content:center; width:100%; padding:36px; text-align:center; background:radial-gradient(ellipse at 50% 35%,#c78b6209,transparent 65%),#161719; }
+.product-messages-welcome > span:first-child { display:grid; place-items:center; width:84px; height:84px; border:1px solid #e0ab8420; border-radius:27px; background:#e0ab8408; color:#c99375; transform:rotate(-6deg); margin-bottom:28px; }
+.product-messages-welcome > small { color:#807a75; font-size:9px; letter-spacing:1.7px; }
+.product-messages-welcome h2 { margin:12px 0; color:#d9d9dd; font-size:21px; font-weight:500; letter-spacing:-.5px; }
+.product-messages-welcome p { margin:0; font-size:12px; line-height:1.9; color:#888e98; }
+.product-messages-welcome-note { margin-top:48px; padding-top:18px; border-top:1px solid #ffffff0a; font-size:9px; color:#686f7c; }
+.product-messages-loading { padding:24px; color:#a4a8b1; font-size:12px; }
+@media(min-width:1000px) {
+  .app-shell:has(.product-messages.page) { display:flex; flex-direction:column; height:100dvh; min-height:0; overflow:hidden; }
+  .app-shell:has(.product-messages.page) > main { display:flex; flex:1; min-height:0; }
+  .app-shell:has(.product-messages.page) > .header, .app-shell:has(.product-messages.page) > .demo-strip { flex-shrink:0; }
+  .app-shell:has(.product-messages.page) > .topline, .app-shell:has(.product-messages.page) > footer { display:none; }
+  .app-shell:has(.product-messages.page) .header-main { height:72px; }
+  .app-shell:has(.product-messages.page) .shop-navigation { display:none; }
+  .product-messages.page { display:flex; flex:1; flex-direction:column; width:100%; max-width:none; min-height:0; margin:0; padding:18px 24px 24px; }
+  .product-messages.page > .product-messages-heading { flex-shrink:0; margin-bottom:16px; }
+  .product-messages.page > .product-messages-heading > div { display:flex; align-items:center; gap:18px; }
+  .product-messages.page > .product-messages-heading h1 { margin:0; font-size:26px; }
+  .product-messages.page > .product-messages-heading .eyebrow { display:none; }
+  .product-messages.page > .chat-trade-warning { flex-shrink:0; margin-bottom:12px; }
+  .product-messages.page > .product-messages-workspace { flex:1; min-height:0; height:auto; grid-template-columns:330px minmax(0,1fr); }
+  .product-messages:not(.page) .product-messages-workspace { height:min(850px,calc(100dvh - 240px)); min-height:520px; }
+}
+@media(max-width:999px) {
+  .product-messages-workspace { display:block; height:auto; min-height:350px; }
+  .product-messages-sidebar { border-right:0; }
+  .product-messages-list { max-height:none; padding:6px; }
+  .product-message-row { padding:18px 14px; }
+  .product-message-peer > strong { font-size:14px; }
+  .product-message-peer > time { font-size:10px; }
+  .product-message-product { font-size:11px; }
+  .product-message-preview { font-size:12px; }
+  .product-message-arrow { display:block; }
+  .product-message-badge { right:44px; }
+  .product-messages-detail { display:none; }
+  .product-messages-browse { font-size:11px; }
+  .product-messages-list-heading > button, .product-message-pages > button { min-width:44px; min-height:44px; }
+}
+@media(max-width:600px) {
+  .product-messages-heading { align-items:flex-start; margin-bottom:20px; }
+  .product-messages-heading p { font-size:11px; max-width:250px; }
+  .product-messages-browse { width:32px; height:36px; justify-content:center; font-size:0; gap:0; }
+  .product-messages-heading h1 { font-size:32px; }
+  .product-messages > .chat-trade-warning > p { font-size:10px; }
+  .product-messages-workspace { border-radius:14px; }
+}

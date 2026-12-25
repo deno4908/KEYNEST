@@ -15,7 +15,10 @@ export function useOrderChatRead(root: RefObject<HTMLDivElement | null>, item: s
     if (!active || !owner || !log) return;
     const controller = new AbortController(), seen = acknowledged.current.ids;
     let timer: ReturnType<typeof setTimeout> | undefined, busy = false, pending = false;
-    const foreground = () => !document.hidden && document.hasFocus();
+    const foreground = () => {
+      const modal = [...document.querySelectorAll('[aria-modal="true"]')].at(-1);
+      return !document.hidden && document.hasFocus() && (!modal || modal.contains(log));
+    };
     const nodes = () => Array.from(log.querySelectorAll<HTMLElement>('[data-chat-incoming="true"][data-message-id]'));
     const visibleIds = () => {
       const bounds = log.getBoundingClientRect();

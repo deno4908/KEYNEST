@@ -41,7 +41,9 @@ async function openChat(page: Page, options: { messages?: Message[]; readOnly?: 
     sales: [{ id: itemId, name: conversation.name, variant_name: conversation.variant_name, price: 99000, quantity: 1, delivery: 'manual',
       order: { number: conversation.order_number, status: 'processing', created_at: now, customer_note: '' } }],
   } }));
-  await page.route('**/api/chat/live-ticket', route => route.fulfill({ json: { ticket: 'layout-preview', initial: conversation } }));
+  await page.route('**/api/chat/live-ticket', route => route.request().postDataJSON().topic === 'inbox'
+    ? route.fulfill({ status: 403, json: { error: 'Inbox excluded from the controlled conversation fixture' } })
+    : route.fulfill({ json: { ticket: 'layout-preview', initial: conversation } }));
   const avatar = await sharp({ create: { width: 32, height: 32, channels: 3, background: '#c98760' } }).webp().toBuffer();
   await page.route('**/api/media/chat-*.webp', route => route.fulfill({ contentType: 'image/webp', body: avatar }));
   const financialCommands: unknown[] = [];

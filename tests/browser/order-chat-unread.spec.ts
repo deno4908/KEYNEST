@@ -52,7 +52,9 @@ async function fixture(page: Page, role: 'customer' | 'seller', initialCount = 3
     method: 'wallet', status: 'processing', created_at: now, paid_at: now, items: [item, sibling], warranty_requests: [],
   } }));
   await page.route('**/api/seller/overview', route => route.fulfill({ json: { profile, products: [], sales: [item, sibling], withdrawals: [], ledger: [], held: 0, fee_bps: 700 } }));
-  await page.route('**/api/chat/live-ticket', route => route.fulfill({ json: { ticket: 'unread-preview', initial: snapshot() } }));
+  await page.route('**/api/chat/live-ticket', route => route.request().postDataJSON().topic === 'inbox'
+    ? route.fulfill({ status: 403, json: { error: 'Inbox excluded from the receipt fixture' } })
+    : route.fulfill({ json: { ticket: 'unread-preview', initial: snapshot() } }));
   await page.routeWebSocket('**/api/chat/live', ws => { socket = ws; ws.send(JSON.stringify({ type: 'snapshot', data: snapshot() })); });
   await page.route(`**/api/order-chat/${item.id}/read`, async route => {
     const ids: string[] = route.request().postDataJSON().message_ids; receipts.push(ids);

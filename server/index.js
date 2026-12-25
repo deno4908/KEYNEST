@@ -5,6 +5,7 @@ import { createStudioGate } from './studio-gate.js';
 import express from "express";
 import { createServer as createHttpServer } from 'node:http';
 import { createChatLive } from './chat-live.js';
+import { chatInbox, chatRecipients } from './chat-inbox.js';
 import { productChatRouter, productConversation, productMessageInput } from './product-chat.js';
 import { chatAttachmentsRouter, checkChatAttachments } from './chat-attachments.js';
 import { sellerConversation, orderChatConversation, conversationInput } from './seller-conversations.js';
@@ -330,6 +331,7 @@ export const chatLive = createChatLive({
     void auth(request, response, error => error ? reject(error) : resolveUser(request.user));
   }),
   async load(topic, user) {
+    if (topic === 'inbox') return chatInbox(store, operations, user.id);
     if (topic.startsWith('product:')) return productConversation(store, user.id, topic.slice(8));
     if (topic.startsWith('order:')) return orderChatConversation(store, user.id, topic.slice(6));
     if (topic === 'seller-support') {
@@ -343,15 +345,18 @@ export const chatLive = createChatLive({
     if (topic.startsWith('product:')) {
       const input = productMessageInput.parse(value);
       await checkChatAttachments(store, user.id, topic.slice(8), input.attachment_ids, 'product');
-      await productConversation(store, user.id, topic.slice(8), input); return;
+      const data = await productConversation(store, user.id, topic.slice(8), input);
+      let recipients = []; try { recipients = await chatRecipients(store, topic); } catch { /* Poll fallback remains available. */ }
+      return { data, recipients };
     }
     if (topic.startsWith('order:')) {
       const input = conversationInput.parse(value);
       if (['agree', 'refund', 'seller_refund'].includes(input.action))
         throw new AppError('Xác nhận hoàn tiền qua giao diện giao dịch để xác minh lại danh tính.', 403);
       if (input.action === 'message') await checkChatAttachments(store, user.id, topic.slice(6), input.attachment_ids);
-      await sellerConversation(store, user.id, topic.slice(6), input.action, input.body, input.request_id, input.attachment_ids);
-      return;
+      const data = await orderChatConversation(store, user.id, topic.slice(6), input.action, input.body, input.request_id, input.attachment_ids);
+      let recipients = []; try { recipients = await chatRecipients(store, topic); } catch { /* Poll fallback remains available. */ }
+      return { data, recipients };
     }
     const input = supportMessage.parse(value);
     if (topic === 'seller-support') {
@@ -371,6 +376,11 @@ app.post('/api/chat/live-ticket', limiter(30, 60000, 'chat-ticket'), async (req,
   res.json(await chatLive.issue(topic, req.user, context));
 });
 app.use('/api', (req, res, next) => {
+  if (['POST','PATCH','DELETE'].includes(req.method) &&
+    /^\/(?:notifications\/(?:read|unread)|(?:order|product)-chat\/[0-9a-f-]{36}\/read)\/?$/i.test(req.path)) {
+    res.on('finish', () => { if (res.statusCode < 400) chatLive.invalidateUser(req.user.id); });
+    return next();
+  }
   if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) &&
       /^\/(?:order-chat|tickets|orders|seller|admin)(?:\/|$)/i.test(req.path)) {
     // Uploads are private drafts, not conversation changes. Publish only when
@@ -383,6 +393,7 @@ app.use('/api', (req, res, next) => {
     res.on('finish', () => {
       if (res.statusCode >= 400) return;
       chatLive.invalidate(item ? `order:${item}` : undefined);
+      if (item) void chatRecipients(store, `order:${item}`).then(ids => ids.forEach(id => chatLive.invalidateUser(id))).catch(() => {});
       if (item) chatLive.invalidate('support');
     });
   }

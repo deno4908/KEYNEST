@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { api, date, post } from "./api";
 import { useDataRefresh } from "./useDataRefresh";
+import { useChatLive } from './useChatLive';
 import "./notification-inbox.css";
 
 type Notice = {
@@ -43,9 +44,11 @@ type Inbox = {
   total: number;
   unread_count: number;
   snapshot_at?: string;
+  loaded_at?: string;
   order_chat_unread?: Record<string, number> | null;
   product_chat_unread?: Record<string, number> | null;
 };
+export type ChatAlert = { id: string; kind: 'order' | 'product'; conversation_id: string; context: string; sender_name: string; sender_avatar?: string | null; preview: string; created_at: string };
 const categories = [
   ["all", "Tất cả loại"],
   ["orders", "Đơn hàng & trao đổi"],
@@ -67,6 +70,7 @@ type NotificationState = {
   error: string;
   loading: boolean;
   version: number;
+  chatAlerts: ChatAlert[] | null;
   refresh: () => Promise<void>;
   read: (id?: string, unread?: boolean, before?: string) => Promise<void>;
   readChat: (item: string, ids: string[], signal: AbortSignal, kind?: 'order' | 'product') => Promise<void>;
@@ -85,6 +89,7 @@ export function useOrderChatUnread(itemId: string, kind: 'order' | 'product' = '
 }
 
 export function useReadChatMessages() { return useNotifications().readChat; }
+export function useChatAlerts() { return useNotifications().chatAlerts; }
 
 // Keep the route tree mounted across login/logout. Reset the inbox before paint
 // and fence old requests instead of keying the provider (and all its children).
@@ -99,6 +104,7 @@ export function NotificationProvider({
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [version, setVersion] = useState(0);
+  const [chatAlerts, setChatAlerts] = useState<ChatAlert[] | null>(null);
   const generation = useRef(0);
   const current = useRef<{
     controller: AbortController;
@@ -153,6 +159,7 @@ export function NotificationProvider({
     setError('');
     setLoading(false);
     setVersion(v => v + 1);
+    setChatAlerts(null);
     void refresh();
     return () => {
       generation.current++;
@@ -160,6 +167,18 @@ export function NotificationProvider({
       current.current = null;
     };
   }, [refresh]);
+  useChatLive<Inbox & { chat_alerts?: ChatAlert[] }>(userId ? 'inbox' : null, userId, incoming => {
+    if (!incoming || !Array.isArray(incoming.items) || typeof incoming.unread_count !== 'number') return;
+    // Seed the alert baseline even if a concurrent HTTP count is newer. The
+    // next real message must not be mistaken for the initial unread backlog.
+    if (Array.isArray(incoming.chat_alerts)) setChatAlerts(previous => previous === null ? incoming.chat_alerts! : previous);
+    const previousTime = Date.parse(latestData.current?.loaded_at || latestData.current?.snapshot_at || '');
+    const incomingTime = Date.parse(incoming.loaded_at || incoming.snapshot_at || '');
+    if (Number.isFinite(previousTime) && (!Number.isFinite(incomingTime) || incomingTime < previousTime)) return;
+    current.current?.controller.abort(); current.current = null;
+    latestData.current = incoming; setData(incoming); setLoading(false); setError('');
+    if (Array.isArray(incoming.chat_alerts)) setChatAlerts(incoming.chat_alerts);
+  }, () => { /* Shared HTTP polling remains available during live outages. */ });
   useDataRefresh(
     refresh,
     [
@@ -207,7 +226,7 @@ export function NotificationProvider({
   }, [refresh]);
   return (
     <NotificationContext.Provider
-      value={{ data, error, loading, version, refresh, read, readChat }}
+      value={{ data, error, loading, version, chatAlerts, refresh, read, readChat }}
     >
       {children}
     </NotificationContext.Provider>
