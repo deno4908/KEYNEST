@@ -169,7 +169,7 @@ export function threadHistory(db, t) {
         notice_id: `seller-chat:${row.id}`,
       })),
   ]
-    .filter((row) => [t.buyer_id, t.seller_id].includes(row.author_id))
+    .filter((row) => row.kind !== 'message' || [t.buyer_id, t.seller_id].includes(row.author_id))
     .sort(
       (a, b) =>
         Date.parse(a.created_at) - Date.parse(b.created_at) ||
@@ -291,10 +291,28 @@ export function threadItemStatus(db, order, item) {
       : null,
   };
 }
+const eventRoles = new WeakMap();
+async function decorateThreadEvents(store, id, conversation) {
+  const events=conversation.messages?.filter(message=>message.kind&&message.kind!=='message')||[];
+  if(!events.length)return conversation;
+  let cache=eventRoles.get(store);
+  if(!cache){cache=new Map();eventRoles.set(store,cache);}
+  const key=mid=>`${id}:${mid}`,now=Date.now();
+  const missing=events.filter(message=>!cache.has(key(message.id))||cache.get(key(message.id)).expires<=now);
+  if(missing.length)try{
+    // A conversation RPC always authorizes this viewer first. Resolve only
+    // immutable event authors and cache roles, never private profile objects.
+    const authors=await store.query(store.client.from('chat_thread_messages')
+      .select('id,author_id,thread:chat_threads!inner(buyer_id,seller_id)').eq('thread_id',id).in('id',missing.map(message=>message.id)));
+    for(const row of authors)cache.set(key(row.id),{role:row.author_id===row.thread.buyer_id?'customer':row.author_id===row.thread.seller_id?'seller':'admin',expires:now+300000});
+    while(cache.size>2000)cache.delete(cache.keys().next().value);
+  }catch{console.warn('Chat event authors unavailable.');}
+  return {...conversation,messages:conversation.messages.map(message=>cache.get(key(message.id))?.expires>now?{...message,sender_role:cache.get(key(message.id)).role}:message)};
+}
 export async function threadConversation(store, actor, id, command) {
   const input = command ? productMessageInput.parse(command) : undefined;
-  if (!store.db)
-    return rpc(store, "thread_conversation", {
+  if (!store.db) {
+    const conversation = await rpc(store, "thread_conversation", {
       p_actor: actor,
       p_thread: id,
       ...(input
@@ -306,6 +324,8 @@ export async function threadConversation(store, actor, id, command) {
           }
         : {}),
     });
+    return decorateThreadEvents(store,id,conversation);
+  }
   const db = store.db,
     { thread: t } = access(store, actor, id);
   const writable =
@@ -420,6 +440,7 @@ export async function threadConversation(store, actor, id, command) {
         body: row.body,
         created_at: row.created_at,
         kind: row.kind,
+        sender_role: row.author_id === t.buyer_id ? 'customer' : row.author_id === t.seller_id ? 'seller' : 'admin',
         payload: row.payload || {},
         role:
           row.kind !== "message"
@@ -642,8 +663,8 @@ export const threadRefundInput = z
   .strict();
 export async function refundThreadItems(store, actor, id, body) {
   const input = threadRefundInput.parse(body);
-  if (!store.db)
-    return rpc(store, "refund_thread_items", {
+  if (!store.db) {
+    const conversation=await rpc(store, "refund_thread_items", {
       p_actor: actor,
       p_thread: id,
       p_action: input.action,
@@ -651,6 +672,8 @@ export async function refundThreadItems(store, actor, id, body) {
       p_reason: input.reason,
       p_request: input.request_id,
     });
+    return decorateThreadEvents(store,id,conversation);
+  }
   const { thread: t, user } = access(store, actor, id),
     db = store.db;
   if (

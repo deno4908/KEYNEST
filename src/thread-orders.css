@@ -72,27 +72,36 @@
   color: #d7a383;
 }
 .thread-event {
-  width: min(500px, calc(100% - 16px));
-  margin: 16px auto;
+  width: 100%;
+  margin: 0;
   border: 1px solid #ffffff16;
-  border-radius: 12px;
-  background: #202224;
-  padding: 14px;
+  border-radius: 16px 16px 16px 5px;
+  background: #242628;
+  padding: 18px;
 }
+.chat-message-event { width:min(480px,100%); }
+.chat-message-event > .chat-message-content { flex:1; }
+.chat-message-own .thread-event { background:#382e29; border-color:#bf8b642e; border-radius:16px 16px 5px 16px; }
 .thread-event-heading {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   color: #cdb29d;
   font-size: 12px;
+  padding-bottom:14px;
+  border-bottom:1px solid #ffffff0c;
 }
+.thread-event-heading > svg { flex-shrink:0; width:32px; height:32px; padding:7px; border:1px solid #d2a98225; border-radius:10px; background:#d2a9820b; }
+.thread-event-heading > span { min-width:0; display:grid; gap:5px; }
+.thread-event-heading strong { font-size:12px; font-weight:500; line-height:1.6; overflow-wrap:anywhere; }
+.thread-event-heading small { color:#a2a5ad; font-size:10px; line-height:1.6; letter-spacing:.2px; overflow-wrap:anywhere; }
 .thread-event.is-refund .thread-event-heading {
   color: #97c8af;
 }
 .thread-event-products {
   display: grid;
-  gap: 12px;
-  margin-top: 14px;
+  gap: 18px;
+  margin-top: 16px;
 }
 .thread-event-products > div {
   display: flex;
@@ -101,10 +110,13 @@
 }
 .thread-event-products > div > span {
   min-width: 0;
+  flex:1;
 }
 .thread-event-products strong {
   display: block;
-  font-size: 12px;
+  font-size: 13px;
+  font-weight:500;
+  line-height:1.7;
   overflow-wrap: anywhere;
 }
 .thread-event-products small {
@@ -119,13 +131,24 @@
   font-size: 12px;
   white-space: nowrap;
   font-weight: 500;
+  padding-top:3px;
 }
+.thread-event-warranty { display:flex; align-items:flex-start; gap:7px; margin-top:12px; color:#aeb4be; }
+.thread-event-warranty > svg { flex-shrink:0; margin-top:3px; }
+.thread-event-warranty > span { display:grid; gap:3px; }
+.thread-event-products .thread-event-warranty strong { font-size:11px; line-height:1.7; }
+.thread-event-products .thread-event-warranty small { margin:0; font-size:10px; color:#a5abb3; }
+.thread-event-warranty.is-active,.thread-event-warranty.is-waiting,.thread-event-warranty.is-refunded { color:#9cc8ae; }
+.thread-event-warranty.is-expired { color:#d5aa8b; }
 .thread-event-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 14px;
-  margin-top: 12px;
+  margin-top: 16px;
+  padding-top:12px;
+  border-top:1px solid #ffffff0c;
 }
+.thread-event-actions:empty { display:none; }
 .thread-event-actions > a,
 .thread-event-actions > button {
   color: #d9a88b;
@@ -133,9 +156,13 @@
   font-size: 11px;
   background: transparent;
   border: 0;
-  padding: 6px 0;
+  padding: 8px 0;
+  min-height:36px;
   cursor: pointer;
 }
+.thread-event-actions > button { padding-inline:12px; border:1px solid #d0a27c38; border-radius:9px; background:#d0a27c0a; }
+.thread-event-actions > button:hover { background:#d0a27c16; border-color:#d0a27c60; }
+.thread-event-actions > button:focus-visible,.thread-event-actions > a:focus-visible { outline:2px solid #cf9876;outline-offset:3px; }
 .thread-event-reason {
   font-size: 12px;
   line-height: 1.7;
@@ -164,27 +191,31 @@
 }
 .thread-refund-body h3 {
   font-size: 18px;
-  margin: 8px 0 12px;
+  margin: 12px 0 14px;
 }
 .thread-refund-body p {
   font-size: 12px;
   line-height: 1.8;
   color: #a3a9b4;
+  margin-block:0 22px;
 }
 .thread-refund-body fieldset {
   border: 0;
   padding: 0;
-  margin: 18px 0;
+  margin: 24px 0;
   display: grid;
-  gap: 10px;
+  gap: 14px;
 }
+.thread-refund-body fieldset > legend { position:absolute; width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap; }
 .thread-refund-choice {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 14px;
+  display: grid;
+  grid-template-columns:18px minmax(0,1fr);
+  align-items: start;
+  gap: 14px;
+  padding: 18px;
   border: 1px solid #ffffff16;
-  border-radius: 12px;
+  border-radius: 14px;
+  background:#ffffff02;
   cursor: pointer;
 }
 .thread-refund-choice.is-selected {
@@ -196,29 +227,40 @@
   width: 18px;
   height: 18px;
   accent-color: #cf8f67;
+  margin:3px 0 0;
 }
 .thread-refund-choice > span {
-  flex: 1;
   min-width: 0;
+  display:grid;
+  gap:12px;
 }
+.thread-refund-choice-heading { display:flex;align-items:flex-start;justify-content:space-between;gap:14px; }
 .thread-refund-choice strong {
   display: block;
-  font-size: 12px;
+  font-size: 13px;
+  font-weight:500;
+  line-height:1.8;
   overflow-wrap: anywhere;
 }
-.thread-refund-choice small {
+.thread-refund-choice-meta {
   display: flex;
+  flex-wrap:wrap;
   align-items: center;
-  gap: 5px;
-  font-size: 10px;
+  gap: 5px 14px;
+  font-size: 11px;
   line-height: 1.8;
   color: #9ea5ae;
-  margin-top: 3px;
 }
+.thread-refund-choice-warranty { display:flex;align-items:flex-start;gap:7px;color:#abb9ac;font-size:10px;line-height:1.9;padding-top:11px;border-top:1px solid #ffffff09; }
+.thread-refund-choice-warranty > svg { flex-shrink:0; margin-top:3px; }
+.thread-refund-choice-warranty > span { min-width:0;overflow-wrap:anywhere; }
 .thread-refund-choice b {
-  font-size: 12px;
+  font-size: 13px;
+  line-height:1.8;
+  font-weight:500;
   white-space: nowrap;
 }
+.thread-refund-choice:has(input:focus-visible) { outline:2px solid #d3a282;outline-offset:3px; }
 .thread-refund-note > label {
   display: block;
   font-size: 12px;
@@ -296,10 +338,11 @@
     padding-inline: 10px;
   }
   .thread-refund-choice {
-    padding: 12px 10px;
+    padding: 16px 14px;
+    gap:12px;
   }
   .thread-refund-choice b {
-    font-size: 11px;
+    font-size: 12px;
   }
   .thread-orders-heading {
     padding: 10px 14px;
@@ -315,4 +358,6 @@
     display: flex;
     align-items: center;
   }
+  .chat-message-event { max-width:100%; }
+  .chat-message-event .thread-event { padding:15px; }
 }

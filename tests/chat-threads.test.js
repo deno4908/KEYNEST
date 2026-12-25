@@ -28,6 +28,23 @@ test('partial and missing migrations keep the previous chat transport active unt
   }
 });
 
+test('event bubbles use the verified buyer, seller or admin author, including the immediate refund response',async()=>{
+  const buyer=randomUUID(),seller=randomUUID(),admin=randomUUID(),outsider=randomUUID(),thread=randomUUID();
+  const messages=[{id:randomUUID(),kind:'purchase',role:'system',body:'Purchase'},{id:randomUUID(),kind:'request',role:'system',body:'Request'},{id:randomUUID(),kind:'refund',role:'system',body:'Seller refund'},{id:randomUUID(),kind:'refund',role:'system',body:'Admin refund'}];
+  const rows=messages.map((message,index)=>({...message,author_id:[buyer,buyer,seller,admin][index],thread:{buyer_id:buyer,seller_id:seller},email:'private@example.test'}));
+  let lookups=0;
+  const store={client:{rpc:async(name,args)=>{assert.ok(['thread_conversation','refund_thread_items'].includes(name));if(args.p_actor===outsider)throw new Error('Denied');return{data:{messages:structuredClone(messages)}};},
+    from(table){assert.equal(table,'chat_thread_messages');return{select(fields){assert.equal(fields,'id,author_id,thread:chat_threads!inner(buyer_id,seller_id)');return this;},eq(field,id){assert.equal(field,'thread_id');assert.equal(id,thread);return this;},in(field,ids){assert.equal(field,'id');lookups++;return{data:rows.filter(row=>ids.includes(row.id))};}};}},query:async work=>(await work).data};
+  const view=await threadConversation(store,buyer,thread);
+  assert.deepEqual(view.messages.map(message=>message.sender_role),['customer','customer','seller','admin']);
+  assert.ok(!JSON.stringify(view).includes('private@example.test'));
+  const refunded=await refundThreadItems(store,seller,thread,{action:'refund',item_ids:[randomUUID()],reason:'Warranty refund by the verified seller',request_id:randomUUID()});
+  assert.equal(refunded.messages[2].sender_role,'seller');
+  assert.equal(lookups,1,'already resolved event authors do not slow every snapshot/reconnect');
+  await assert.rejects(threadConversation(store,outsider,thread));
+  assert.equal(lookups,1,'cached roles never bypass conversation authorization');
+});
+
 function fixture() {
   const buyer = randomUUID(),
     seller = randomUUID(),

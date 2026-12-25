@@ -51,7 +51,7 @@ type Conversation = {
   can_seller_refund?: boolean;
   participants?: { customer: ChatPerson; seller: ChatPerson };
   dispute: SellerDispute | null;
-  messages: { id: string; body: string; role: string; created_at: string; attachments?: Attachment[]; kind?: string; payload?: ThreadEvent }[];
+  messages: { id: string; body: string; role: string; created_at: string; attachments?: Attachment[]; kind?: string; payload?: ThreadEvent; sender_role?: string }[];
 };
 const state: Record<string, string> = {
   open: "Đang chờ phản hồi",
@@ -420,27 +420,26 @@ export function OrderChat({
             {!data.messages.length && <div className="order-chat-empty"><span className="order-chat-empty-icon"><MessageCircle size={35} /><Sparkles size={16} /></span><span className="order-chat-eyebrow">MỌI TRAO ĐỔI, MỘT NƠI</span><strong>Bắt đầu cuộc trò chuyện</strong><p>{kind === 'product' ? 'Trao đổi về thông tin, cách sử dụng và điều kiện bảo hành của sản phẩm trước khi đặt mua.' : `Hỏi về sản phẩm, theo dõi đơn hàng hoặc trao đổi trực tiếp với ${viewerRole === 'seller' ? 'người mua' : 'người bán'}.`}</p><small><ShieldCheck size={14} />KEYNEST có thể xem để hỗ trợ khách hàng.</small></div>}
             {!!data.messages.length && !visibleMessages.length && <div className="order-chat-empty"><Search size={30} /><strong>Không tìm thấy tin nhắn</strong><p>Thử từ khóa khác hoặc xóa nội dung tìm kiếm.</p><button type="button" className="button button-outline button-small" onClick={() => setQuery('')}>Xóa tìm kiếm</button></div>}
             {visibleMessages.map((m, index) => {
-              const own = !readOnly && m.role === viewerRole;
+              const event = unified && !!m.kind && m.kind !== 'message';
+              const displayRole = event ? m.sender_role || (['purchase','request'].includes(m.kind!) ? 'customer' : 'system') : m.role;
+              const own = !readOnly && displayRole === viewerRole;
               const previous = visibleMessages[index - 1];
               const newDay = !previous || chatDay.format(new Date(previous.created_at)) !== chatDay.format(new Date(m.created_at));
-              const grouped = !newDay && previous.role === m.role && Date.parse(m.created_at) - Date.parse(previous.created_at) < 300000;
-              const author: ChatPerson = m.role === 'seller' ? sellerPerson : m.role === 'customer' ? buyerPerson : { name: 'KEYNEST' };
+              const grouped = !event && !newDay && (!previous.kind || previous.kind === 'message') && previous.role === m.role && Date.parse(m.created_at) - Date.parse(previous.created_at) < 300000;
+              const author: ChatPerson = displayRole === 'seller' ? sellerPerson : displayRole === 'customer' ? buyerPerson : { name: displayRole === 'admin' ? 'KEYNEST hỗ trợ' : 'Hệ thống' };
               return <Fragment key={m.id}>
                 {newDay && <div className="order-chat-day"><span>{dayLabel(m.created_at)}</span></div>}
-                {unified && m.kind && m.kind!=='message' ? <article data-message-id={m.id} data-chat-incoming={!readOnly}>
-                  <ThreadEventCard kind={m.kind} event={m.payload||{}} body={m.body} items={data.items!} seller={viewerRole==='seller'} readOnly={readOnly} select={openRefund} />
-                </article> :
-                <article className={`chat-message${own ? ' chat-message-own' : ''}${grouped ? ' chat-message-grouped' : ''}`}
-                  data-message-id={m.id} data-chat-incoming={!readOnly && m.role !== viewerRole}>
+                <article className={`chat-message${own ? ' chat-message-own' : ''}${grouped ? ' chat-message-grouped' : ''}${event ? ' chat-message-event' : ''}`}
+                  data-message-id={m.id} data-chat-incoming={!readOnly && !own}>
                   <Avatar name={author.name} url={author.avatar_url} className="chat-message-avatar" />
                   <div className="chat-message-content">
-                    {!grouped && <strong>{author.name}<span>{own ? 'Bạn' : m.role === 'seller' ? 'Người bán' : m.role === 'customer' ? 'Người mua' : 'Quản trị viên'}</span></strong>}
-                    {m.body && <p className="seller-preserve">{m.body}</p>}
+                    {!grouped && <strong>{author.name}<span>{own ? 'Bạn' : displayRole === 'seller' ? 'Người bán' : displayRole === 'customer' ? 'Người mua' : displayRole === 'admin' ? 'Quản trị viên' : 'Tự động'}</span></strong>}
+                    {event ? <ThreadEventCard kind={m.kind!} event={m.payload||{}} body={m.body} items={data.items!} seller={viewerRole==='seller'} readOnly={readOnly} select={openRefund} /> : m.body && <p className="seller-preserve">{m.body}</p>}
                     {!m.body && !m.attachments?.length && <p className="chat-recalled-file">Ảnh hoặc tệp đã được thu hồi.</p>}
                     {!!m.attachments?.length && <div className="chat-message-attachments">{m.attachments.map(file => <ChatAttachment key={file.id} itemId={itemId} kind={kind} file={file} onImageLoad={() => { if (followLatest.current) scrollToLatest(); }} />)}</div>}
-                    <small><time dateTime={m.created_at} title={date(m.created_at)}>{chatTime.format(new Date(m.created_at))}</time>{own && <span title="Tin nhắn đã được lưu"><Check size={12} />Đã gửi</span>}</small>
+                    <small><time dateTime={m.created_at} title={date(m.created_at)}>{chatTime.format(new Date(m.created_at))}</time>{own && <span title="Tin nhắn đã được lưu"><Check size={12} />{event ? 'Đã ghi nhận' : 'Đã gửi'}</span>}</small>
                   </div>
-                </article>}
+                </article>
               </Fragment>;
             })}
           </div>

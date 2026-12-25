@@ -166,7 +166,7 @@ export function ThreadEventCard({
         ) : (
           <Package size={17} />
         )}
-        <strong>{body}</strong>
+        <span><strong>{kind === 'purchase' ? 'Đã mua hàng' : body}</strong>{kind === 'purchase' && event.order_number && <small>{event.order_number}</small>}</span>
       </div>
       <div className="thread-event-products">
         {rows.map((row) => {
@@ -175,19 +175,12 @@ export function ThreadEventCard({
             <div key={row.id}>
               <span>
                 <strong>{row.name}</strong>
-                <small>
-                  {row.order_number || event.order_number} · SL {row.quantity}
-                </small>
+                <small>{kind === 'purchase' ? `Số lượng: ${row.quantity}` : `${row.order_number || event.order_number} · SL ${row.quantity}`}</small>
                 {item && item.warranty_status !== "none" && (
-                  <small
-                    className={`thread-warranty is-${item.warranty_status}`}
-                  >
-                    <ShieldCheck size={12} />
-                    {labels[item.warranty_status]}
-                    {item.warranty_expires_at
-                      ? ` · ${date(item.warranty_expires_at)}`
-                      : ""}
-                  </small>
+                  <span className={`thread-event-warranty is-${item.warranty_status}`}><ShieldCheck size={14} /><span>
+                    <strong>{labels[item.warranty_status]}</strong>
+                    {item.warranty_expires_at && item.warranty_status!=='refunded' && <small>Đến {date(item.warranty_expires_at)}</small>}
+                  </span></span>
                 )}
               </span>
               <b>{money(row.amount)}</b>
@@ -283,19 +276,13 @@ export function ThreadRefundForm({
                     setRequest(crypto.randomUUID());
                   }}
                 />
-                <span>
-                  <strong>{item.name}</strong>
-                  <small>
-                    {item.order_number} · SL {item.quantity}
-                  </small>
-                  <small>
-                    <Clock3 size={12} />
-                    {item.warranty_expires_at
-                      ? `Bảo hành đến ${date(item.warranty_expires_at)}`
-                      : "Bảo hành tính từ lúc giao sản phẩm"}
-                  </small>
+                <span className="thread-refund-choice-content">
+                  <span className="thread-refund-choice-heading"><strong>{item.name}</strong><b>{money(item.amount)}</b></span>
+                  <span className="thread-refund-choice-meta"><span>{item.order_number}</span><span>Số lượng: {item.quantity}</span></span>
+                  <span className="thread-refund-choice-warranty"><Clock3 size={14} /><span>
+                    {item.warranty_expires_at ? `Bảo hành đến ${date(item.warranty_expires_at)}` : "Bảo hành tính từ lúc giao sản phẩm"}
+                  </span></span>
                 </span>
-                <b>{money(item.amount)}</b>
               </label>
             ))}
           </fieldset>

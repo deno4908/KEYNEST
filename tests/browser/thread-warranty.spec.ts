@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import type { Page } from "@playwright/test";
+import type { Page, WebSocketRoute } from "@playwright/test";
 import { SELLER_TERMS_VERSION } from "../../shared/seller-terms.js";
 
 async function threadPage(page: Page, seller: boolean) {
@@ -39,6 +39,7 @@ async function threadPage(page: Page, seller: boolean) {
     id: crypto.randomUUID(),
     role: "system",
     kind: "purchase",
+    sender_role: "customer",
     body: "Đã mua hàng · KN-THREAD",
     created_at: now,
     payload: {
@@ -163,6 +164,7 @@ async function threadPage(page: Page, seller: boolean) {
             id: crypto.randomUUID(),
             role: "system",
             kind: seller ? "refund" : "request",
+            sender_role: seller ? "seller" : "customer",
             body: seller
               ? "Đã hoàn tiền vào ví người mua"
               : "Yêu cầu hoàn tiền sản phẩm",
@@ -180,22 +182,38 @@ async function threadPage(page: Page, seller: boolean) {
     }
     return route.fallback();
   });
-  await page.routeWebSocket("**/api/chat/live", (socket) =>
-    socket.send(JSON.stringify({ type: "ready" })),
-  );
+  let live: WebSocketRoute | undefined;
+  await page.routeWebSocket("**/api/chat/live", socket => {live=socket;socket.send(JSON.stringify({type:'ready'}));});
   await page.goto(`/messages?thread=${id}`);
   const frame = page.locator(".order-chat-modal");
-  await expect(frame.getByRole("log")).toContainText(event.body);
+  await expect(frame.getByRole("log").getByLabel('Đơn hàng đã mua')).toContainText('KN-THREAD');
   return {
     frame,
     items,
     refunds,
     receipts,
+    incomingRefund(sender_role:string,body:string){const id=crypto.randomUUID();conversation={...conversation,messages:[...conversation.messages,{...event,id,kind:'refund',sender_role,body,payload:{...event.payload,items:event.payload.items.slice(0,1)}}]};live!.send(JSON.stringify({type:'snapshot',data:conversation}));return id;},
     failNext: () => {
       fail = true;
     },
   };
 }
+test('refund bubbles show the seller for buyers and preserve KEYNEST identity for admin decisions',async({page},info)=>{
+  await page.setViewportSize({width:390,height:844});
+  const f=await threadPage(page,false);
+  const sellerId=f.incomingRefund('seller','Đã hoàn tiền vào ví người mua');
+  const seller=f.frame.locator(`[data-message-id="${sellerId}"]`);
+  await expect(seller.locator('.chat-message-content > strong')).toContainText('Deno Shop');
+  await expect(seller.locator('.chat-message-avatar')).toHaveText('DS');
+  await expect(seller).not.toHaveClass(/chat-message-own/);
+  await expect(seller).toHaveAttribute('data-chat-incoming','true');
+  await page.screenshot({path:info.outputPath('thread-refund-from-seller-mobile.png')});
+  const adminId=f.incomingRefund('admin','KEYNEST đã xử lý hoàn tiền');
+  const admin=f.frame.locator(`[data-message-id="${adminId}"]`);
+  await expect(admin.locator('.chat-message-content > strong')).toContainText('KEYNEST hỗ trợ');
+  await expect(admin.locator('.chat-message-content > strong')).not.toContainText('Deno Shop');
+  await expect(admin).not.toHaveClass(/chat-message-own/);
+});
 for (const seller of [false, true]) for (const width of [1440, 390, 360]) {
 test(`shared warranty selection and atomic retry for ${seller ? "seller" : "buyer"} at ${width}px`, async ({ browser }, info) => {
       const page = await browser.newPage({
@@ -208,6 +226,13 @@ test(`shared warranty selection and atomic retry for ${seller ? "seller" : "buye
           "Trao đổi trước khi mua vẫn ở đây",
         );
         await expect(frame.getByRole("log")).toContainText("Hết bảo hành");
+        const purchase=frame.locator('.chat-message-event:has(.is-purchase)');
+        await expect(purchase.locator('.chat-message-content > strong')).toContainText('Minh Anh');
+        await expect(purchase.locator('.chat-message-avatar')).toHaveText('MA');
+        if(seller)await expect(purchase).not.toHaveClass(/chat-message-own/);else await expect(purchase).toHaveClass(/chat-message-own/);
+        await expect(purchase).toHaveCSS('flex-direction',seller?'row':'row-reverse');
+        expect(await frame.getByRole('log').evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+        await page.screenshot({path:info.outputPath(`thread-purchase-${seller?'seller':'buyer'}-${width}.png`)});
         await frame
           .getByRole("button", { name: "Đơn hàng & bảo hành", exact: true })
           .click();
@@ -223,6 +248,12 @@ test(`shared warranty selection and atomic retry for ${seller ? "seller" : "buye
           })
           .click();
         await expect(frame.getByRole("checkbox")).toHaveCount(2);
+        for(const choice of await frame.locator('.thread-refund-choice').all()){
+          const heading=(await choice.locator('.thread-refund-choice-heading').boundingBox())!,meta=(await choice.locator('.thread-refund-choice-meta').boundingBox())!,warranty=(await choice.locator('.thread-refund-choice-warranty').boundingBox())!;
+          expect(meta.y-heading.y-heading.height).toBeGreaterThanOrEqual(10);
+          expect(warranty.y-meta.y-meta.height).toBeGreaterThanOrEqual(10);
+          expect(await choice.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+        }
         await expect(frame.locator(".thread-refund-form")).not.toContainText(
           "Sản phẩm hết hạn",
         );
@@ -276,6 +307,10 @@ test(`shared warranty selection and atomic retry for ${seller ? "seller" : "buye
             ? "Đã hoàn tiền vào ví người mua"
             : "Yêu cầu hoàn tiền sản phẩm",
         );
+        const outcome=frame.locator(`.chat-message-event:has(.is-${seller?'refund':'request'})`);
+        await expect(outcome).toHaveClass(/chat-message-own/);
+        await expect(outcome.locator('.chat-message-content > strong')).toContainText(seller?'Deno Shop':'Minh Anh');
+        await page.screenshot({path:info.outputPath(`thread-outcome-${seller?'seller':'buyer'}-${width}.png`)});
       } finally {
         await page.close();
       }
