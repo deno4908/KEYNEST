@@ -10,12 +10,13 @@ import shlex
 import shutil
 import ssl
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
 import urllib.request
 
-from check_rules import modules_from_dump, verify
+from check_rules import diagnose, modules_from_dump, verify
 
 DESTINATION = Path('/etc/nginx/keynest-waf/keynest-rules.conf')
 MARKER = '# KEYNEST local web policy v1'
@@ -106,7 +107,7 @@ def local_status(path):
         return response.code
 
 
-def install():
+def install(diagnostic=False):
     import fcntl
     os.umask(0o077)
     if os.geteuid() != 0 or not Path('/opt/keynest/current/server/index.js').is_file():
@@ -122,6 +123,16 @@ def install():
             raise ValueError('MODSEC_ENFORCEMENT_REQUIRED')
         if not any('OWASP_CRS' in text or 'OWASP CRS' in text for text in files.values()):
             raise ValueError('EXISTING_CRS_REQUIRED')
+        build = subprocess.run(['nginx', '-V'], capture_output=True, timeout=10)
+        prefix = re.search(r'--prefix=([^\s]+)', build.stderr.decode(errors='replace'))
+        modules = modules_from_dump(dump, Path(prefix.group(1)) if prefix else Path('/usr/share/nginx'))
+        candidate = Path(__file__).with_name('keynest-rules.conf').resolve()
+        if diagnostic:
+            if DESTINATION in files:
+                raise ValueError('CUSTOM_POLICY_ALREADY_LOADED_REQUIRES_REVIEW')
+            print('KEYNEST_WAF_DIAGNOSTIC=' + json.dumps(diagnose(candidate, modules, root)), flush=True)
+            print('KEYNEST_CUSTOM_WAF_DIAGNOSTIC_READY', flush=True)
+            return
         if root.stat().st_uid != 0 or root.stat().st_mode & 0o022:
             raise ValueError('PRIVATE_ROOT_OWNERSHIP_REQUIRED')
         source = Path(__file__).with_name('keynest-rules.conf').read_bytes()
@@ -142,12 +153,9 @@ def install():
         ids = set(re.findall(rb'\bid:(\d+)\b', source))
         if any(ids.intersection(re.findall(rb'\bid:[\s\x27\x22]*(\d+)\b', text.encode())) for text in files.values()):
             raise ValueError('CUSTOM_RULE_ID_CONFLICT')
-        build = subprocess.run(['nginx', '-V'], capture_output=True, timeout=10)
-        prefix = re.search(r'--prefix=([^\s]+)', build.stderr.decode(errors='replace'))
-        modules = modules_from_dump(dump, Path(prefix.group(1)) if prefix else Path('/usr/share/nginx'))
-        isolated = verify(Path(__file__).with_name('keynest-rules.conf').resolve(), modules)
+        isolated = verify(candidate, modules)
         # Test valid requests and block cases with the actual existing CRS too.
-        verify(Path(__file__).with_name('keynest-rules.conf').resolve(), modules, root)
+        verify(candidate, modules, root)
         print('KEYNEST_CUSTOM_WAF_ISOLATED_PASSED=' + json.dumps(isolated), flush=True)
         if local_status('/api/health') != 200:
             raise ValueError('WEB_HEALTH_NOT_READY')
@@ -180,8 +188,12 @@ def install():
 
 if __name__ == '__main__':
     try:
-        install()
-        print('KEYNEST_CUSTOM_WAF_SETUP_COMPLETED', flush=True)
+        diagnostic = sys.argv[1:] == ['--diagnose']
+        if sys.argv[1:] and not diagnostic:
+            raise ValueError('UNKNOWN_ARGUMENT')
+        install(diagnostic)
+        if not diagnostic:
+            print('KEYNEST_CUSTOM_WAF_SETUP_COMPLETED', flush=True)
     except Exception as error:
         label = str(error) if isinstance(error, ValueError) and re.fullmatch('[A-Z_]{1,80}', str(error)) else 'INSTALLATION_NOT_CONFIRMED'
         print('CUSTOM_WAF_STOPPED: ' + label, flush=True)

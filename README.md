@@ -232,6 +232,8 @@ Rule riêng của KEYNEST nằm tại [deploy/waf/keynest-rules.conf](deploy/waf
 
 Cài trên **VPS WEB** từ PowerShell tại dự án: `powershell -NoProfile -ExecutionPolicy Bypass -File ".\deploy\waf\install.ps1"`. Helper hỏi mật khẩu WEB một lần, kiểm thử Nginx/ModSecurity cô lập với và không với CRS đang cài, sao lưu, `nginx -t`, reload và kiểm tra health; lỗi kích hoạt sẽ rollback. Chỉ xác nhận đã cài khi có `KEYNEST_CUSTOM_WAF_SETUP_COMPLETED`. Push ứng dụng không tự sửa WAF hệ thống. Không sửa rule gốc CRS, tắt WAF hay thêm ngoại lệ IP. Cấu hình khác dự kiến sẽ dừng với nhãn cố định; log thô giữ riêng trên VPS.
 
+Nếu dừng ở `VALID_WAF_FIXTURE_REJECTED`, chạy lại helper với tham số `-Diagnose`. Chế độ này chỉ kiểm thử request giả lập trên localhost, so sánh rule riêng, CRS đang dùng và hai bộ kết hợp; xuất `KEYNEST_WAF_DIAGNOSTIC` gồm tên ca thử cố định, HTTP status, ID rule và cờ lỗi. Không cài rule, sửa cấu hình production hay reload Nginx. Chỉ gửi JSON đã lọc và nhãn cuối `KEYNEST_CUSTOM_WAF_DIAGNOSTIC_READY`; không gửi log thô hoặc cấu hình.
+
 Thao tác quá nhanh vẫn do ngân sách Nginx/backend xử lý bằng `429` và `Retry-After`, không dùng `403` hoặc `409` để giả rate limit. `409` giữ ý nghĩa xung đột dữ liệu. Giao diện gộp các lỗi giới hạn của cùng thao tác, giữ thời gian chờ dài hơn khi phản hồi về lệch thứ tự, không phát lại thao tác mua/hoàn tiền, và xếp popup chat cùng vùng thông báo để tránh đè nhau.
 
 Mật khẩu 10–128 ký tự, gồm hoa/thường/số. Đổi/reset chặn mật khẩu hiện tại và mật khẩu đã thay thế trong 30 ngày. Không lưu mật khẩu rõ trong hồ sơ cửa hàng. Thay trực tiếp ngoài ứng dụng không đi qua toàn bộ chính sách API; cần hạn chế quyền quản trị Supabase.
