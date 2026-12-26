@@ -17,9 +17,11 @@ import urllib.error
 import urllib.request
 
 from check_rules import diagnose, modules_from_dump, verify
+from nginx_policy import managed_inline, plan_uploads, replace_rules_root
 
 DESTINATION = Path('/etc/nginx/keynest-waf/keynest-rules.conf')
-MARKER = '# KEYNEST local web policy v1'
+BEFORE = DESTINATION.with_name('keynest-before.conf')
+MARKER = '# KEYNEST local web policy v2'
 INCLUDE = f'Include "{DESTINATION}"'
 
 
@@ -67,8 +69,7 @@ def discover(dump):
     roots = set(roots)
     if len(roots) != 1 or not re.search(r'^\s*modsecurity\s+on\s*;', dump, re.M):
         raise ValueError('ONE_ACTIVE_MODSEC_ROOT_REQUIRED')
-    if re.search(r'^\s*modsecurity_rules\s+', dump, re.M):
-        raise ValueError('INLINE_MODSEC_REQUIRES_REVIEW')
+    managed_inline(dump)
     root = Path(next(iter(roots))).resolve(strict=True)
     if not any(root.is_relative_to(Path(parent)) for parent in ('/etc/nginx', '/etc/modsecurity')):
         raise ValueError('MODSEC_ROOT_OUTSIDE_CONFIG')
@@ -127,48 +128,80 @@ def install(diagnostic=False):
         prefix = re.search(r'--prefix=([^\s]+)', build.stderr.decode(errors='replace'))
         modules = modules_from_dump(dump, Path(prefix.group(1)) if prefix else Path('/usr/share/nginx'))
         candidate = Path(__file__).with_name('keynest-rules.conf').resolve()
+        before_candidate = candidate.with_name('keynest-before.conf')
         if diagnostic:
             if DESTINATION in files:
                 raise ValueError('CUSTOM_POLICY_ALREADY_LOADED_REQUIRES_REVIEW')
-            print('KEYNEST_WAF_DIAGNOSTIC=' + json.dumps(diagnose(candidate, modules, root)), flush=True)
+            print('KEYNEST_WAF_DIAGNOSTIC=' + json.dumps(diagnose(candidate, modules, root, before_candidate, True)), flush=True)
             print('KEYNEST_CUSTOM_WAF_DIAGNOSTIC_READY', flush=True)
             return
         if root.stat().st_uid != 0 or root.stat().st_mode & 0o022:
             raise ValueError('PRIVATE_ROOT_OWNERSHIP_REQUIRED')
         source = Path(__file__).with_name('keynest-rules.conf').read_bytes()
+        before_source = before_candidate.read_bytes()
         parent = DESTINATION.parent
-        if DESTINATION.is_symlink() or parent.is_symlink() or (parent.exists() and
+        if DESTINATION.is_symlink() or BEFORE.is_symlink() or parent.is_symlink() or (parent.exists() and
                 (not parent.is_dir() or parent.stat().st_uid != 0 or parent.stat().st_mode & 0o022)):
             raise ValueError('UNEXPECTED_RULE_DESTINATION')
         original = root.read_bytes()
         if MARKER.encode() in original or DESTINATION in files:
-            if original.count(MARKER.encode()) == 1 and INCLUDE.encode() in original and DESTINATION.read_bytes() == source:
+            if original.count(MARKER.encode()) == 1 and INCLUDE.encode() in original and DESTINATION.read_bytes() == source and BEFORE.read_bytes() == before_source:
                 if local_status('/api/health') != 200 or local_status('/server/keynest-waf-probe.txt') != 403:
                     raise ValueError('WEB_HEALTH_NOT_READY')
                 print('KEYNEST_CUSTOM_WAF_ALREADY_READY', flush=True)
                 return
             raise ValueError('EXISTING_CUSTOM_POLICY_REQUIRES_REVIEW')
-        if DESTINATION.exists():
+        if DESTINATION.exists() or BEFORE.exists():
             raise ValueError('UNMANAGED_RULE_DESTINATION')
-        ids = set(re.findall(rb'\bid:(\d+)\b', source))
+        ids = set(re.findall(rb'\bid:(\d+)\b', before_source + source))
         if any(ids.intersection(re.findall(rb'\bid:[\s\x27\x22]*(\d+)\b', text.encode())) for text in files.values()):
             raise ValueError('CUSTOM_RULE_ID_CONFLICT')
-        isolated = verify(candidate, modules)
+        names = re.findall(r'^# configuration file (.+):\s*$', dump, re.M)
+        if not names:
+            raise ValueError('NGINX_LOADED_FILES_NOT_FOUND')
+        main = Path(names[0]).resolve(strict=True)
+        if main.parent != Path('/etc/nginx'):
+            raise ValueError('NGINX_PREFIX_REQUIRES_REVIEW')
+        nginx_files = {Path(name).resolve(strict=True): Path(name).read_text() for name in names}
+        changed, full_candidate = plan_uploads(nginx_files, main)
+        isolated = verify(candidate, modules, before=before_candidate, upload_limits=True)
         # Test valid requests and block cases with the actual existing CRS too.
-        verify(candidate, modules, root)
+        verify(candidate, modules, root, before_candidate, True)
+        with tempfile.TemporaryDirectory(prefix='keynest-waf-preflight.') as directory:
+            work = Path(directory)
+            test_root = work / 'policy.conf'
+            test_root.write_text(f'Include "{before_candidate}"\nInclude "{root}"\nInclude "{candidate}"\n')
+            test_nginx = work / 'nginx.conf'
+            test_nginx.write_text(replace_rules_root(full_candidate, root, test_root))
+            run(['nginx', '-t', '-c', str(test_nginx)])
         print('KEYNEST_CUSTOM_WAF_ISOLATED_PASSED=' + json.dumps(isolated), flush=True)
         if local_status('/api/health') != 200:
             raise ValueError('WEB_HEALTH_NOT_READY')
         backup = Path(tempfile.mkdtemp(prefix='keynest-before-custom-waf.', dir='/root'))
         shutil.copy2(root, backup / 'rules-root.conf')
         rollback = '#!/bin/sh\nset -eu\ncp -p -- ' + shlex.quote(str(backup / 'rules-root.conf')) + ' ' + shlex.quote(str(root))
-        rollback += '\nrm -f -- ' + shlex.quote(str(DESTINATION)) + '\nnginx -t\nsystemctl reload nginx\n'
+        for index, path in enumerate(changed):
+            if path.read_text() != nginx_files[path]:
+                raise ValueError('NGINX_CHANGED_DURING_PREFLIGHT')
+            shutil.copy2(path, backup / f'nginx-{index}.conf')
+            rollback += '\ncp -p -- ' + shlex.quote(str(backup / f'nginx-{index}.conf')) + ' ' + shlex.quote(str(path))
+        rollback += '\nrm -f -- ' + shlex.quote(str(DESTINATION)) + ' ' + shlex.quote(str(BEFORE)) + '\nnginx -t\nsystemctl reload nginx\n'
         (backup / 'rollback.sh').write_text(rollback)
         (backup / 'rollback.sh').chmod(0o700)
+        modified = False
         try:
             parent.mkdir(mode=0o755, exist_ok=True)
+            if root.read_bytes() != original:
+                raise ValueError('WAF_CHANGED_DURING_PREFLIGHT')
+            for path in changed:
+                if path.read_text() != nginx_files[path]:
+                    raise ValueError('NGINX_CHANGED_DURING_PREFLIGHT')
+            modified = True
+            atomic(BEFORE, before_source, 0o644)
             atomic(DESTINATION, source, 0o644)
-            atomic(root, original.rstrip() + b'\n\n' + MARKER.encode() + b'\n' + INCLUDE.encode() + b'\n', root.stat().st_mode & 0o777)
+            atomic(root, MARKER.encode() + f'\nInclude "{BEFORE}"\n'.encode() + original.rstrip() + b'\n' + INCLUDE.encode() + b'\n', root.stat().st_mode & 0o777)
+            for path, text in changed.items():
+                atomic(path, text.encode(), path.stat().st_mode & 0o777)
             run(['nginx', '-t'])
             run(['systemctl', 'reload', 'nginx'])
             for _ in range(10):
@@ -181,8 +214,9 @@ def install(diagnostic=False):
                 'sha256': hashlib.sha256(source).hexdigest()}), flush=True)
             print('Private rollback: bash ' + str(backup / 'rollback.sh'), flush=True)
         except Exception:
-            run(['bash', str(backup / 'rollback.sh')])
-            print('KEYNEST_CUSTOM_WAF_ROLLED_BACK', flush=True)
+            if modified:
+                run(['bash', str(backup / 'rollback.sh')])
+                print('KEYNEST_CUSTOM_WAF_ROLLED_BACK', flush=True)
             raise
 
 

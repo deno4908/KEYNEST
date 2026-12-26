@@ -36,7 +36,7 @@ jobs:
       - name: Test token buckets and public cache against real Redis
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends redis-server redis-tools nginx libnginx-mod-http-modsecurity
+          sudo apt-get install -y --no-install-recommends redis-server redis-tools nginx libnginx-mod-http-modsecurity modsecurity-crs
           # Redis validates/chdirs to each dir directive as it parses the file.
           # A later --dir override cannot repair a missing production directory.
           redis_config="$(mktemp /tmp/keynest-test-redis.XXXXXXXX.conf)"

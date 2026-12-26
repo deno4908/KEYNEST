@@ -13,7 +13,8 @@ import json
 ROOT = Path(__file__).resolve().parents[1]
 WAF = ROOT / 'deploy' / 'waf'
 sys.path.insert(0, str(WAF))
-from check_rules import CASE_NAMES, diagnose, observe, safe_observation, verify
+from check_rules import CASE_NAMES, diagnose, isolated, observe, request, safe_observation, verify
+from nginx_policy import UPLOAD_BYTES, UPLOAD_MARKER, UPLOAD_PATTERN, managed_inline, nodes, plan_uploads, replace_rules_root, upload_location
 
 
 class DiagnosticReport(unittest.TestCase):
@@ -43,7 +44,7 @@ class DiagnosticReport(unittest.TestCase):
     def test_matrix_compares_the_same_fixtures_with_and_without_candidate(self):
         active = []
         @contextmanager
-        def environment(rules, modules, base):
+        def environment(rules, modules, base, **_):
             active.append((rules, modules, base))
             yield len(active), None
         def result(port, log, name, *_):
@@ -56,6 +57,60 @@ class DiagnosticReport(unittest.TestCase):
         self.assertEqual([s['suite'] for s in report['suites']], ['CUSTOM_ONLY', 'EXISTING_CRS', 'COMBINED'])
         self.assertEqual([s['passed'] for s in report['suites']], [len(CASE_NAMES), len(CASE_NAMES)-1, len(CASE_NAMES)-1])
         self.assertEqual(report['suites'][1]['failed'][0]['rule_ids'], [911100])
+
+
+class UploadPlan(unittest.TestCase):
+    def configuration(self, directory, prefix='', extra=''):
+        main = Path(directory).resolve() / 'nginx.conf'
+        site = Path(directory).resolve() / 'web.conf'
+        main.write_text(f'events {{}} http {{ include "{site}"; }}')
+        site.write_text('server { listen 443 ssl; server_name keynest.store; '
+                        'limit_req zone=keynest_api burst=59 nodelay; '
+                        'modsecurity on; modsecurity_rules_file /etc/nginx/modsec/main.conf; '
+                        f'location {prefix}/ {{ proxy_pass http://127.0.0.1:3001; '
+                        'proxy_set_header X-Forwarded-For $remote_addr; '
+                        'proxy_set_header Host $host; }' + extra + '}')
+        return main, site, {main: main.read_text(), site: site.read_text()}
+
+    def test_nested_upload_context_preserves_proxy_headers_limits_and_other_routes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            main, site, files = self.configuration(directory)
+            changed, flat = plan_uploads(files, main)
+            self.assertEqual(set(changed), {site})
+            self.assertEqual(files[main], main.read_text())
+            self.assertEqual(flat.count('limit_req zone=keynest_api burst=59 nodelay;'), 1)
+            self.assertEqual(flat.count('proxy_set_header X-Forwarded-For $remote_addr;'), 1)
+            self.assertEqual(flat.count(UPLOAD_MARKER), 1)
+            self.assertIn(f'client_max_body_size {UPLOAD_BYTES};', flat)
+            self.assertNotIn('modsecurity off', flat)
+            managed_inline(flat)
+            again, _ = plan_uploads({**files, **changed}, main)
+            self.assertEqual(again, {})
+            replaced = replace_rules_root(flat, '/etc/nginx/modsec/main.conf', '/temporary/policy')
+            self.assertIn('modsecurity_rules_file "/temporary/policy";', replaced)
+            self.assertIn('modsecurity_rules_file /etc/nginx/modsec/main.conf;', flat)
+
+    def test_do_not_compete_with_existing_regex_or_split_proxies(self):
+        for extra in ('location ~* "^/api/.*chat/" { proxy_pass http://127.0.0.1:3001; }',
+                      'location /api/thread-chat/ { proxy_pass http://127.0.0.1:3001; }'):
+            with tempfile.TemporaryDirectory() as directory:
+                main, _, files = self.configuration(directory, extra=extra)
+                with self.assertRaisesRegex(ValueError, 'REQUIRES_REVIEW'):
+                    plan_uploads(files, main)
+
+    def test_unmanaged_inline_rules_are_rejected(self):
+        for text in ("modsecurity_rules 'SecRuleEngine Off';",
+                     "location / { modsecurity_rules 'SecRequestBodyLimit 99999999'; }"):
+            with self.assertRaises(ValueError):
+                managed_inline(text)
+
+    def test_only_upload_paths_match_the_context(self):
+        import re
+        path = '/api/thread-chat/11111111-1111-4111-8111-111111111111/attachments/22222222-2222-4222-8222-222222222222'
+        for kind in ('order', 'product', 'thread'):
+            self.assertIsNotNone(re.fullmatch(UPLOAD_PATTERN, path.replace('thread-chat', kind+'-chat')))
+        for other in ('/api/orders', '/api/thread-chat', path+'/reveal', '/api/studio-gate/check'):
+            self.assertIsNone(re.fullmatch(UPLOAD_PATTERN, other))
 
 
 class InstallPlan(unittest.TestCase):
@@ -101,7 +156,7 @@ class Connector(unittest.TestCase):
 
     def test_real_nginx_modsecurity_rules(self):
         module = self.require_module()
-        result = verify(WAF / 'keynest-rules.conf', [module])
+        result = verify(WAF / 'keynest-rules.conf', [module], before=WAF/'keynest-before.conf', upload_limits=True)
         self.assertGreaterEqual(result['rejected'], 11)
         self.assertTrue(result['rate_and_conflict_preserved'])
 
@@ -118,6 +173,38 @@ class Connector(unittest.TestCase):
                 self.assertEqual(suite['failed'][0]['case'], 'CART_JSON')
                 self.assertEqual(suite['failed'][0]['rule_ids'], [88001])
             self.assertFalse(report['production_config_changed'])
+
+    def test_real_crs_and_custom_rules_both_enforce_with_scoped_upload_limits(self):
+        module = self.require_module()
+        setup = Path('/etc/modsecurity/crs/crs-setup.conf')
+        rules = Path('/usr/share/modsecurity-crs/rules')
+        if not setup.is_file() or not rules.is_dir():
+            if os.environ.get('KEYNEST_WAF_REQUIRED') == '1':
+                self.fail('The actual packaged OWASP CRS is required in CI')
+            self.skipTest('OWASP CRS package is not installed')
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory) / 'crs.conf'
+            base.write_text('SecRequestBodyLimit 1048576\nSecRequestBodyNoFilesLimit 131072\n'
+                            'SecRequestBodyLimitAction Reject\n'
+                            f'Include "{setup}"\n'
+                            'SecAction "id:88000,phase:1,pass,nolog,setvar:\'tx.allowed_methods=GET HEAD POST PUT PATCH DELETE OPTIONS\'"\n'
+                            f'Include "{rules}/*.conf"\n')
+            # Existing CRS rejects these transports first; the candidate must
+            # resolve them while still enforcing the real CRS and local policy.
+            report = diagnose(WAF/'keynest-rules.conf', [module], base, WAF/'keynest-before.conf', True)
+            self.assertEqual(report['suites'][0]['failed'], [])
+            self.assertIn('CHAT_RAW_UPLOAD', [row['case'] for row in report['suites'][1]['failed']])
+            self.assertIn('CHAT_MULTIPART_8MB', [row['case'] for row in report['suites'][1]['failed']])
+            self.assertEqual(report['suites'][2]['failed'], [])
+            verify(WAF/'keynest-rules.conf', [module], base, WAF/'keynest-before.conf', True)
+            with isolated(WAF/'keynest-rules.conf', [module], base, WAF/'keynest-before.conf', True) as (port, _):
+                upload = '/api/thread-chat/11111111-1111-4111-8111-111111111111/attachments/22222222-2222-4222-8222-222222222222'
+                sql = upload + '?probe=1%27%20OR%20%271%27%3D%271'
+                self.assertEqual(request(port, sql)[0], 403, 'CRS SQL injection inspection must remain active in the child context')
+                self.assertEqual(request(port, upload, 'POST', b'bad', {'Content-Type': 'text/plain'})[0], 403, 'KEYNEST MIME guard must remain active')
+                self.assertEqual(request(port, '/api/other', 'POST', b'file', {'Content-Type': 'application/octet-stream'})[0], 403)
+                large = b'--kn-test\r\nContent-Disposition: form-data; name="file"; filename="test.txt"\r\n\r\n' + b'a'*2097152 + b'\r\n--kn-test--\r\n'
+                self.assertIn(request(port, '/api/other', 'POST', large, {'Content-Type': 'multipart/form-data; boundary=kn-test'})[0], (403, 413), 'Other APIs must retain their body limit')
 
 
 if __name__ == '__main__':

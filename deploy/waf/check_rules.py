@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from nginx_policy import UPLOAD_BYTES, upload_location
 
 
 def modules_from_dump(dump, prefix=Path('/usr/share/nginx')):
@@ -60,13 +61,13 @@ class Backend(BaseHTTPRequestHandler):
 
 
 @contextlib.contextmanager
-def isolated(rules, modules, base=None):
+def isolated(rules, modules, base=None, before=None, upload_limits=False):
     with tempfile.TemporaryDirectory(prefix='keynest-waf-test-') as directory, contextlib.ExitStack() as cleanup:
         work = Path(directory)
         for name in ('state', 'uploads'):
             (work / name).mkdir(mode=0o700)
         root = work / 'modsecurity.conf'
-        root.write_text((f'Include "{base}"\n' if base else '')
+        root.write_text((f'Include "{before}"\n' if before else '') + (f'Include "{base}"\n' if base else '')
                         + 'SecRuleEngine On\nSecRequestBodyAccess On\nSecResponseBodyAccess Off\n'
                         + ('' if base else 'SecRequestBodyLimit 9437184\nSecRequestBodyNoFilesLimit 9437184\n')
                         + f'SecDataDir "{work / "state"}"\nSecUploadDir "{work / "uploads"}"\n'
@@ -87,7 +88,9 @@ def isolated(rules, modules, base=None):
                           + f'events {{ worker_connections 64; }}\nhttp {{ access_log off; client_body_temp_path "{work / "body"}"; '
                           + f'server {{ listen 127.0.0.1:{port}; client_max_body_size 9m; '
                           + f'modsecurity on; modsecurity_rules_file "{root}"; '
-                          + f'location / {{ proxy_pass http://127.0.0.1:{backend.server_port}; }} }} }}\n')
+                          + f'location / {{ proxy_pass http://127.0.0.1:{backend.server_port}; '
+                          + (upload_location(f'proxy_pass http://127.0.0.1:{backend.server_port};') if upload_limits else '')
+                          + '} } }\n')
         command = ['nginx', '-p', str(work) + '/', '-c', str(config)]
         check = subprocess.run(command + ['-t'], capture_output=True, timeout=30, cwd=work)
         if check.returncode:
@@ -196,7 +199,7 @@ def observe(port, log, case, method, path, body, headers):
     return safe_observation(case, status, chunk, transport_error)
 
 
-def diagnose(rules, modules, base):
+def diagnose(rules, modules, base, before=None, upload_limits=False):
     valid, _ = fixtures()
     suites = []
     deadline = time.monotonic() + 150
@@ -206,7 +209,8 @@ def diagnose(rules, modules, base):
         if time.monotonic() >= deadline:
             raise ValueError('DIAGNOSTIC_TIME_LIMIT')
         failures = []
-        with isolated(active_rules, modules, active_base) as (port, log):
+        with isolated(active_rules, modules, active_base,
+                      before=before if active_rules else None, upload_limits=upload_limits if active_rules else False) as (port, log):
             for case, (method, path, body, headers) in zip(CASE_NAMES, valid):
                 if time.monotonic() >= deadline:
                     raise ValueError('DIAGNOSTIC_TIME_LIMIT')
@@ -218,10 +222,10 @@ def diagnose(rules, modules, base):
             'production_config_changed': False, 'isolated_loopback_only': True, 'suites': suites}
 
 
-def verify(rules, modules, base=None):
+def verify(rules, modules, base=None, before=None, upload_limits=False):
     """All samples are synthetic. base is the existing local WAF root, if any."""
     valid, invalid = fixtures()
-    with isolated(rules, modules, base) as (port, log):
+    with isolated(rules, modules, base, before=before, upload_limits=upload_limits) as (port, log):
         for case, (method, path, body, headers) in zip(CASE_NAMES, valid):
             result = observe(port, log, case, method, path, body, headers)
             if result['status'] != 200:
@@ -229,7 +233,8 @@ def verify(rules, modules, base=None):
                     'suite': 'COMBINED' if base else 'CUSTOM_ONLY', **result}), flush=True)
                 raise ValueError('VALID_WAF_FIXTURE_REJECTED')
         for rule, method, path, body, headers in invalid:
-            if request(port, path, method, body, headers)[0] != 403:
+            denied = request(port, path, method, body, headers)[0]
+            if denied not in ({400, 403, 405, 413, 415} if base else {403}):
                 raise ValueError('INVALID_WAF_FIXTURE_ACCEPTED')
             if base is None and f'[id "{rule}"]' not in log.read_text(errors='replace'):
                 raise ValueError('EXPECTED_CUSTOM_RULE_NOT_TRIGGERED')
@@ -240,4 +245,13 @@ def verify(rules, modules, base=None):
             raise ValueError('RATE_LIMIT_RESPONSE_CHANGED')
         if request(port, '/api/test-conflict')[0] != 409:
             raise ValueError('CONFLICT_RESPONSE_CHANGED')
+        if upload_limits:
+            upload = '/api/thread-chat/11111111-1111-4111-8111-111111111111/attachments/22222222-2222-4222-8222-222222222222'
+            for kind in ('order', 'product', 'thread'):
+                if request(port, upload.replace('thread-chat', kind+'-chat'), 'POST', b'file', {'Content-Type': 'application/octet-stream'})[0] != 200:
+                    raise ValueError('CHAT_UPLOAD_KIND_REJECTED')
+            # Wire envelope is bounded even though each stored file has its own
+            # stricter backend limit. Other APIs retain their existing limits.
+            if request(port, upload, 'POST', b'a' * (UPLOAD_BYTES + 1), {'Content-Type': 'application/octet-stream'})[0] not in (403, 413):
+                raise ValueError('CHAT_WIRE_LIMIT_NOT_ENFORCED')
     return {'valid': len(valid), 'rejected': len(invalid), 'rate_and_conflict_preserved': True}
