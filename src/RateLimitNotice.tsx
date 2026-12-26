@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { CircleAlert } from 'lucide-react';
 import { dismissRateLimit, getRateLimit, subscribeRateLimit } from './rate-limit';
 import type { RateLimitInfo } from './rate-limit';
@@ -19,8 +19,8 @@ export function RateLimitNotice() {
 
 function RateLimitToast({ notice }: { notice: RateLimitInfo }) {
   const [now, setNow] = useState(Date.now());
-  const [duration] = useState(() => Math.min(2147483647,
-    notice.retryAt ? Math.max(0, notice.retryAt - Date.now()) + 4000 : 10000));
+  const duration = useMemo(() => Math.min(2147483647,
+    notice.retryAt ? Math.max(0, notice.retryAt - Date.now()) + 4000 : 10000), [notice.retryAt]);
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);

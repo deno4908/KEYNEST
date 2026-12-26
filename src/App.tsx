@@ -86,6 +86,7 @@ import { rememberProduct } from "./discovery";
 import { AuthModal, OAuthErrorPage } from "./Auth";
 import { OAuthWelcome, queueEmailWelcome } from './OAuthWelcome';
 import { RateLimitNotice } from './RateLimitNotice';
+import { getRateLimit } from './rate-limit';
 import { Toast } from './Toast';
 import { FormCaptcha, useFormCaptcha } from './FormCaptcha';
 import { PasswordExpired } from './PasswordExpired';
@@ -352,8 +353,12 @@ export function App() {
     [loadError, setLoadError] = useState("");
   const location = useLocation();
   const navigate = useNavigate();
-  const notify = (message: string, error = false) =>
+  const notify = (message: string, error = false) => {
+    // API 429 already owns a countdown notice. Keep field errors, but avoid
+    // showing a second floating copy of the same rejection.
+    if (error && getRateLimit()?.message === message) return;
     setToast(current => ({ id: (current?.id || 0) + 1, message, error }));
+  };
   useEffect(() => {
     const expired = () => setUser(current => current ? { ...current, password_expired: true } : current);
     window.addEventListener('keynest:password-expired', expired);
@@ -756,7 +761,7 @@ export function App() {
       </NotificationProvider>
       {/* Keep the email welcome event across the guest-to-account remount. */}
       <OAuthWelcome />
-      <div className="toast-viewport">
+      <div className="toast-viewport" id="toast-viewport">
         {toast && <Toast key={toast.id} className={toast.error ? 'toast-error' : ''}
           onClose={() => setToast(current => current?.id === toast.id ? null : current)}>
           {toast.error ? <X size={18} /> : <CheckCircle2 size={18} />}

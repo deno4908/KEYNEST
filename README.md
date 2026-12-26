@@ -228,6 +228,12 @@ Request thay đổi dữ liệu từ browser cần Origin đúng và `X-App-Requ
 
 Nhập kho và giao hàng thủ công gửi JSON `{ "entries": ["..."] }`. OWASP CRS 930120 kiểm tra cả tên trường JSON, trong đó `.secrets` là mẫu nhạy cảm; dùng `entries` tránh chặn nhầm tên trường và vẫn kiểm tra toàn bộ nội dung. Backend tiếp nhận `secrets` từ client cũ với cùng giới hạn Zod, nhưng WAF đang bật có thể chặn tên cũ trước khi request tới API.
 
+Rule riêng của KEYNEST nằm tại [deploy/waf/keynest-rules.conf](deploy/waf/keynest-rules.conf), bổ sung cho CRS. Rule 41010 chặn đường dẫn mã nguồn/cấu hình; 41020 chặn phương thức API không hỗ trợ; 41030 chặn body nén; 41041–41045 kiểm tra Content-Type, kích thước khai báo và parser JSON; 41051–41052 kiểm tra kiểu upload chat. Các rule vi phạm trả `403`, có ID riêng trong log WAF để IDS đối chiếu. Danh sách endpoint JSON chỉ gồm các API đã biết, tệp chat vẫn nhận multipart/octet-stream, callback thanh toán và gate Studio giữ cách xác thực hiện có. Backend vẫn kiểm tra quyền, kích thước thực tế, nội dung tệp và giao dịch đồng thời.
+
+Cài trên **VPS WEB** từ PowerShell tại dự án: `powershell -NoProfile -ExecutionPolicy Bypass -File ".\deploy\waf\install.ps1"`. Helper hỏi mật khẩu WEB một lần, kiểm thử Nginx/ModSecurity cô lập với và không với CRS đang cài, sao lưu, `nginx -t`, reload và kiểm tra health; lỗi kích hoạt sẽ rollback. Chỉ xác nhận đã cài khi có `KEYNEST_CUSTOM_WAF_SETUP_COMPLETED`. Push ứng dụng không tự sửa WAF hệ thống. Không sửa rule gốc CRS, tắt WAF hay thêm ngoại lệ IP. Cấu hình khác dự kiến sẽ dừng với nhãn cố định; log thô giữ riêng trên VPS.
+
+Thao tác quá nhanh vẫn do ngân sách Nginx/backend xử lý bằng `429` và `Retry-After`, không dùng `403` hoặc `409` để giả rate limit. `409` giữ ý nghĩa xung đột dữ liệu. Giao diện gộp các lỗi giới hạn của cùng thao tác, giữ thời gian chờ dài hơn khi phản hồi về lệch thứ tự, không phát lại thao tác mua/hoàn tiền, và xếp popup chat cùng vùng thông báo để tránh đè nhau.
+
 Mật khẩu 10–128 ký tự, gồm hoa/thường/số. Đổi/reset chặn mật khẩu hiện tại và mật khẩu đã thay thế trong 30 ngày. Không lưu mật khẩu rõ trong hồ sơ cửa hàng. Thay trực tiếp ngoài ứng dụng không đi qua toàn bộ chính sách API; cần hạn chế quyền quản trị Supabase.
 
 ### Chặn IP thủ công trong Admin

@@ -36,9 +36,10 @@ test('proxy HTML 429 during session recovery shows a countdown without retrying 
 
 test('a burst of limited writes produces one notice and preserves the longer server cooldown', async ({ page }) => {
   let attempts = 0;
+  let wait = 120;
   await page.route('**/api/orders', route => {
     attempts++;
-    return route.fulfill({ status: 429, headers: { 'Retry-After': '120' }, json: { code: 'RATE_LIMITED', retry_after: 60 } });
+    return route.fulfill({ status: 429, headers: { 'Retry-After': String(wait) }, json: { code: 'RATE_LIMITED', retry_after: 1 } });
   });
   await page.goto('/');
   await page.evaluate(async () => {
@@ -48,9 +49,14 @@ test('a burst of limited writes produces one notice and preserves the longer ser
   const notice = page.getByRole('complementary', { name: 'Giới hạn thao tác' });
   await expect(notice).toHaveCount(1);
   await expect(notice.getByRole('timer')).toContainText(/(?:2 phút|1 phút 59 giây)/);
+  const firstId = await page.evaluate(async () => (await import('/src/rate-limit.ts')).getRateLimit()!.id);
+  wait = 1;
+  await page.evaluate(async () => { await (await import('/src/api.ts')).post('/orders', {}).catch(() => {}); });
+  expect(await page.evaluate(async () => (await import('/src/rate-limit.ts')).getRateLimit()!.id)).toBe(firstId);
+  await expect(notice.getByRole('timer')).toContainText(/(?:2 phút|1 phút 5\d giây)/);
   await notice.getByRole('button', { name: 'Đóng thông báo giới hạn' }).click();
   await expect(notice).toHaveCount(0);
-  expect(attempts).toBe(5);
+  expect(attempts).toBe(6);
 });
 
 test('legacy unaccented proxy errors show accented Vietnamese in both the notice and login form', async ({ page }) => {

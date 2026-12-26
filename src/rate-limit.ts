@@ -8,6 +8,7 @@ export type RateLimitInfo = {
 
 let latest: RateLimitInfo | null = null;
 let sequence = 0;
+let reportedAt = 0;
 const listeners = new Set<() => void>();
 const messages: Record<string, string> = {
   RATE_LIMITED: 'Bạn thao tác quá nhanh. Vui lòng chờ một chút rồi thử lại.',
@@ -52,7 +53,17 @@ export function reportRateLimit(response: Response, body: unknown, path: string)
     retryAt: retryAfter === undefined ? undefined : now + retryAfter * 1000 };
   // This response opens the dedicated email-recovery flow in AuthModal.
   if (code !== 'PASSWORD_RECOVERY_REQUIRED') {
-    latest = info;
+    const sameNotice = latest?.message === message
+      && (latest.path === path || (latest.retryAt !== undefined && info.retryAt !== undefined))
+      && now < (latest.retryAt ?? reportedAt + 10000);
+    // Concurrent failures update the existing notice. An older
+    // response with a shorter wait must not reset the countdown or animation.
+    latest = sameNotice ? { ...info, id: latest!.id,
+      path: (latest!.retryAt ?? 0) > (info.retryAt ?? 0) ? latest!.path : path,
+      retryAt: Math.max(latest!.retryAt ?? 0, info.retryAt ?? 0) || undefined,
+      retryAfter: Math.max(latest!.retryAfter ?? 0, info.retryAfter ?? 0) || undefined,
+    } : info;
+    reportedAt = now;
     listeners.forEach(listener => listener());
   }
   return { ...info, code };

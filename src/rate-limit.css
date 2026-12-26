@@ -1,4 +1,4 @@
-.toast.rate-limit-notice { width: min(360px, 100%); }
+.toast.rate-limit-notice { width: min(360px, 100%); order: -1; }
 .rate-limit-copy { min-width: 0; flex: 1; }
 .rate-limit-copy p { margin: 0; font-size: 12px; line-height: 1.65; overflow-wrap: anywhere; }
 .rate-limit-countdown { margin-top: 4px; color: #d0a18f; font-size: 11px; line-height: 1.6; font-variant-numeric: tabular-nums; }

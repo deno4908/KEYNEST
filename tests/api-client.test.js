@@ -314,3 +314,37 @@ test('invalid Retry-After does not invent a countdown and a stale dismissal cann
   dismissRateLimit(getRateLimit().id);
   assert.equal(getRateLimit(), null);
 });
+
+test('concurrent 429 responses for one action keep one notice and cannot shorten its cooldown', async t => {
+  let seconds = 120;
+  t.mock.method(globalThis, 'fetch', async () => response({ code: 'RATE_LIMITED', retry_after: seconds }, 429));
+  const { api, getRateLimit } = await client();
+  await assert.rejects(api('/config'));
+  const first = getRateLimit();
+  seconds = 1;
+  await assert.rejects(api('/config'), error => error.status === 429 && error.retryAfter === 1);
+  assert.equal(getRateLimit().id, first.id);
+  assert.equal(getRateLimit().retryAt, first.retryAt);
+  await assert.rejects(api('/products'));
+  assert.equal(getRateLimit().id, first.id);
+  assert.equal(getRateLimit().retryAt, first.retryAt);
+  seconds = 180;
+  await assert.rejects(api('/config'));
+  assert.equal(getRateLimit().id, first.id);
+  assert.ok(getRateLimit().retryAt > first.retryAt);
+});
+
+test('business conflicts and WAF rejections never become rate limits or replay a write', async t => {
+  let status = 409, writes = 0;
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url === '/api/auth/refresh') return response({}, 401);
+    writes++;
+    return response({ error: status === 409 ? 'Sản phẩm đã được xử lý.' : 'Yêu cầu bị từ chối.', code: status === 409 ? 'CONFLICT' : 'WAF_REJECTED' }, status);
+  });
+  const { post, getRateLimit } = await client();
+  await assert.rejects(post('/orders', {}), error => error.status === 409 && error.code === 'CONFLICT');
+  status = 403;
+  await assert.rejects(post('/orders', {}), error => error.status === 403 && error.code === 'WAF_REJECTED');
+  assert.equal(writes, 2);
+  assert.equal(getRateLimit(), null);
+});

@@ -36,7 +36,7 @@ jobs:
       - name: Test token buckets and public cache against real Redis
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends redis-server redis-tools nginx
+          sudo apt-get install -y --no-install-recommends redis-server redis-tools nginx libnginx-mod-http-modsecurity
           # Redis validates/chdirs to each dir directive as it parses the file.
           # A later --dir override cannot repair a missing production directory.
           redis_config="$(mktemp /tmp/keynest-test-redis.XXXXXXXX.conf)"
@@ -65,6 +65,7 @@ jobs:
           python3 tests/test_studio_tunnel.py
           python3 tests/test_studio_tunnel_diagnostic.py
           python3 tests/test_studio_origin.py
+          KEYNEST_WAF_REQUIRED=1 python3 tests/test_modsecurity_rules.py
       - name: Validate database backup scripts
         run: |
           sudo apt-get update -qq

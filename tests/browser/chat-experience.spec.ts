@@ -55,6 +55,35 @@ async function inboxPage(page: Page) {
   } };
 }
 
+test('rate-limit notices do not duplicate action errors or overlap incoming chat popups', async ({ page }, info) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.route('**/api/wallet', route => route.fulfill({ json: { balance: 0, ledger: [], payments: [] } }));
+  let attempts = 0;
+  await page.route('**/api/wallet/topup', route => {
+    attempts++;
+    return route.fulfill({ status: 429, headers: { 'Retry-After': '30' }, json: { code: 'RATE_LIMITED', retry_after: 30 } });
+  });
+  const fixture = await inboxPage(page);
+  await page.goto('/wallet');
+  await page.getByRole('button', { name: 'Tạo mã nạp tiền' }).click();
+  const notice = page.getByRole('complementary', { name: 'Giới hạn thao tác' });
+  await expect(notice).toBeVisible();
+  await expect(page.locator('.toast')).toHaveCount(1);
+  await expect.poll(() => fixture.sockets.has('inbox')).toBe(true);
+  await fixture.incoming('Mình gửi thông tin sản phẩm nhé');
+  const popup = page.locator('.chat-alert');
+  await expect(popup).toBeVisible();
+  for (const width of [1440, 320]) {
+    await page.setViewportSize({ width, height: 740 });
+    const a = (await notice.boundingBox())!, b = (await popup.boundingBox())!;
+    expect(a.y + a.height <= b.y || b.y + b.height <= a.y).toBe(true);
+    expect(Math.min(a.x, b.x)).toBeGreaterThanOrEqual(0);
+    expect(Math.max(a.x + a.width, b.x + b.width)).toBeLessThanOrEqual(width);
+  }
+  expect(attempts).toBe(1);
+  await page.screenshot({ path: info.outputPath('chat-and-rate-notices-mobile.png') });
+});
+
 test('new chat popups ignore backlog, merge a source, dismiss without reading and open the exact conversation', async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   const fixture = await inboxPage(page);

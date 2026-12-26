@@ -64,7 +64,7 @@ export function ChatAlerts() {
     {createPortal(<aside className="chat-alerts" aria-label="Tin nhắn mới" aria-live="polite" aria-relevant="additions">
       {popups.map(alert => <ChatAlertPopup key={alert.id} alert={alert} open={() => setOpened(alert)}
         dismiss={() => setPopups(current => current.filter(row => row.id !== alert.id))} />)}
-    </aside>, document.body)}
+    </aside>, document.getElementById('toast-viewport') || document.body)}
     {opened && createPortal(<OrderChat itemId={opened.conversation_id} kind={opened.kind} close={() => setOpened(null)} />, document.body)}
   </>;
 }
