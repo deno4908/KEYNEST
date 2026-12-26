@@ -61,6 +61,7 @@ async function openChat(page: Page, options: { messages?: Message[]; readOnly?: 
     ws.send(JSON.stringify({ type: 'snapshot', data: conversation }));
     ws.onMessage(raw => {
       const message = JSON.parse(String(raw));
+      if (message.type === 'presence') return;
       commands.push(message.input);
       if (message.input.action === 'message') conversation = { ...conversation, messages: [...conversation.messages,
         { id: crypto.randomUUID(), body: message.input.body, role: conversation.viewer_role, created_at: new Date().toISOString() }] };
@@ -74,11 +75,24 @@ async function openChat(page: Page, options: { messages?: Message[]; readOnly?: 
   await page.getByRole('button', { name: 'Chat', exact: true }).first().click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('status')).toHaveText('Đã kết nối chat trực tiếp');
-  return { dialog, commands, financialCommands, receive(message: Message) {
+  return { dialog, commands, financialCommands, presence() {
+    socket!.send(JSON.stringify({ type: 'presence', topic: `order:${itemId}`, data: { observed_at: new Date().toISOString(),
+      customer: { online: true, last_seen_at: null }, seller: { online: false, last_seen_at: null } } }));
+  }, receive(message: Message) {
     conversation = { ...conversation, messages: [...conversation.messages, message] };
     socket!.send(JSON.stringify({ type: 'snapshot', data: conversation }));
   } };
 }
+
+test('seller sees the buyer activity rather than their own status', async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const fixture = await openChat(page, { seller: true });
+  fixture.presence();
+  await expect(fixture.dialog.getByRole('status')).toHaveText('Đang hoạt động');
+  await expect(fixture.dialog.locator('.order-chat-heading-copy > span')).toHaveText('Minh Anh');
+  await expect(fixture.dialog.locator('.order-chat-peer-online')).toBeVisible();
+  await page.screenshot({ path: info.outputPath('buyer-online-seller-chat.png') });
+});
 
 test('order chat shows order context, searches history and sends a composed draft with suggestions and emoji', async ({ page, context }, info) => {
   await page.setViewportSize({ width: 1440, height: 1000 });

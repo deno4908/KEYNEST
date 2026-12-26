@@ -27,8 +27,12 @@
 .order-chat-modal > .form-error { flex-shrink:0; margin:8px 20px; font-size:12px; }
 .order-chat-connection { display:flex; align-items:center; gap:7px; margin:0; min-width:0; font-size:10px; color:#b6a180; line-height:1.5; }
 .order-chat-connection > span { width:6px; height:6px; border-radius:50%; background:#caa768; flex-shrink:0; }
-.order-chat-connection.is-connected { color:#96bfa6; }
-.order-chat-connection.is-connected > span { background:#81bf9a; box-shadow:0 0 0 3px #81bf9a12; }
+.order-chat-connection.is-online { color:#96bfa6; }
+.order-chat-connection.is-online > span { background:#81bf9a; box-shadow:0 0 0 3px #81bf9a12; }
+.order-chat-connection.is-offline { color:#999ca9; }
+.order-chat-connection.is-offline > span { background:#777b88; }
+.order-chat-peer-avatar { display:inline-flex; position:relative; flex-shrink:0; }
+.order-chat-peer-online { position:absolute; width:12px; height:12px; right:0; bottom:0; border:2px solid #1b1c21; border-radius:50%; background:#56c98b; }
 .order-chat-toolbar-actions { display:flex; align-items:center; gap:2px; flex-shrink:0; }
 .order-chat-workspace { display:grid; grid-template-columns:minmax(0,1fr); flex:1; min-height:0; }
 .order-chat-workspace.has-details { grid-template-columns:minmax(0,1fr) 270px; }

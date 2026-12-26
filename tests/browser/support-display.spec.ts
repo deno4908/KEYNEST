@@ -19,12 +19,14 @@ test('support cards stay compact, attribute the seller refund and real replies, 
   await page.route('**/api/me', route => route.fulfill({ json: buyer }));
   await page.route('**/api/auth/refresh', route => route.fulfill({ json: { ok: true } }));
   await page.route('**/api/tickets', route => route.fulfill({ json: [ticket] }));
-  await page.route('**/api/chat/live-ticket', route => route.fulfill({ json: { ticket: 'display-test', initial: [ticket] } }));
+  await page.route('**/api/chat/live-ticket', route => route.request().postDataJSON().topic === 'inbox'
+    ? route.fulfill({ status: 403, json: { error: 'Inbox excluded from the controlled support fixture' } })
+    : route.fulfill({ json: { ticket: 'display-test', initial: [ticket] } }));
   const avatar = await sharp({ create: { width: 32, height: 32, channels: 3, background: '#c58c70' } }).webp().toBuffer();
   await page.route('**/api/media/*.webp', route => route.fulfill({ contentType: 'image/webp', body: avatar }));
   let socket: WebSocketRoute | undefined;
   await page.routeWebSocket('**/api/chat/live', ws => { socket = ws; ws.send(JSON.stringify({ type: 'snapshot', data: [ticket] }));
-    ws.onMessage(raw => { const command = JSON.parse(String(raw)); ticket = { ...ticket, status: 'open', messages: [...ticket.messages,
+    ws.onMessage(raw => { const command = JSON.parse(String(raw)); if (command.type === 'presence') return; ticket = { ...ticket, status: 'open', messages: [...ticket.messages,
       { id: crypto.randomUUID(), author_id: buyerId, role: 'customer', body: command.input.body, created_at: now, author: buyer }] };
       ws.send(JSON.stringify({ type: 'snapshot', data: [ticket] })); ws.send(JSON.stringify({ type: 'result', id: command.id })); });
   });
@@ -46,6 +48,7 @@ test('support cards stay compact, attribute the seller refund and real replies, 
   await expect(thread.locator('.thread-avatar img')).toHaveAttribute('src', seller.avatar_url);
   ticket = { ...ticket, reply: 'Đã kiểm tra giao dịch hoàn tiền.', messages: [{ id: crypto.randomUUID(), author_id: crypto.randomUUID(), role: 'admin',
     body: 'Đã kiểm tra giao dịch hoàn tiền.', created_at: now, author: admin }] };
+  await expect.poll(() => !!socket).toBe(true);
   socket!.send(JSON.stringify({ type: 'snapshot', data: [ticket] }));
   await expect(thread.locator('.thread-message.admin strong')).toContainText('Deno Admin');
   await expect(thread.locator('.thread-message.admin img')).toHaveAttribute('src', admin.avatar_url);

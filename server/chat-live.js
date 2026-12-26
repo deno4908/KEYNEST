@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import { z } from 'zod';
 import { AppError } from './security.js';
+import { createChatPresence } from './chat-presence.js';
 
 export const chatTopic = z.union([
   z.literal('seller-support'), z.literal('tickets'), z.literal('inbox'),
@@ -10,14 +11,20 @@ export const chatTopic = z.union([
   z.string().regex(/^product:[0-9a-f-]{36}$/).refine(value => z.uuid().safeParse(value.slice(8)).success),
 ]);
 const frame = z.object({ id: z.uuid(), input: z.unknown() }).strict();
+const presenceFrame = z.object({ type: z.literal('presence'), active: z.boolean() }).strict();
 
 // One Node process owns the live connections. Idle sockets never query the DB.
 // Every delivery and command revalidates the original authenticated session.
 export function createChatLive({ origin, authorize, load, command, checkUpgrade = () => {},
   lifetimeMs = 300000, heartbeatMs = 25000, ticketMs = 30000,
   maxClients = 500, maxPerUser = 6, writeLimit = 20,
+  presencePeers = async () => null, presenceGraceMs = 5000,
 }) {
   const tickets = new Map(), clients = new Set(), budgets = new Map();
+  const watchers = new Map();
+  const presence = createChatPresence({ graceMs: presenceGraceMs, changed: uid => {
+    for (const client of watchers.get(uid) || []) refreshPresence(client);
+  } });
   const wss = new WebSocketServer({ noServer: true, maxPayload: 16384,
     perMessageDeflate: false, handleProtocols: () => 'keynest-chat' });
   const count = uid => [...clients].filter(client => client.uid === uid).length;
@@ -39,7 +46,10 @@ export function createChatLive({ origin, authorize, load, command, checkUpgrade 
   const report = (client, error, id) => {
     send(client, { type: 'error', id, status: error instanceof z.ZodError ? 400 : error.status || 500,
       error: error instanceof AppError ? error.message : error instanceof z.ZodError ? 'Tin nhắn không hợp lệ.' : 'Không thể cập nhật cuộc trò chuyện.' });
-    if ([401, 403, 404].includes(error.status)) client.ws.close(4001, 'Access changed');
+    if ([401, 403, 404].includes(error.status)) {
+      presence.update(client, false);
+      client.ws.close(4001, 'Access changed');
+    }
   };
   const enqueue = (client, work, id) => {
     if (++client.queued > 8) { client.queued--; client.ws.close(1008, 'Too many requests'); return; }
@@ -53,6 +63,39 @@ export function createChatLive({ origin, authorize, load, command, checkUpgrade 
     if (user.id !== client.uid) throw new AppError('Phiên đăng nhập đã thay đổi.', 401);
     return user;
   };
+  const unwatch = client => {
+    for (const uid of new Set(Object.values(client.peers || {}))) {
+      const group = watchers.get(uid);
+      group?.delete(client);
+      if (!group?.size) watchers.delete(uid);
+    }
+    client.peers = null;
+  };
+  const sendPresence = async (client, user) => {
+    // Resolve only this authorized conversation, never client-supplied user IDs.
+    const peers = await presencePeers(client.topic, user);
+    if (client.ws.readyState !== WebSocket.OPEN) return;
+    unwatch(client);
+    client.peers = peers;
+    for (const uid of new Set(Object.values(peers || {}))) {
+      let group = watchers.get(uid);
+      if (!group) watchers.set(uid, group = new Set());
+      group.add(client);
+    }
+    const data = presence.snapshot(peers);
+    if (data) send(client, { type: 'presence', topic: client.topic, data });
+  };
+  const refreshPresence = client => {
+    if (client.presenceRefreshing) { client.presenceDirty = true; return; }
+    client.presenceRefreshing = true;
+    enqueue(client, async () => {
+      try { await sendPresence(client, await userFor(client)); }
+      finally {
+        client.presenceRefreshing = false;
+        if (client.presenceDirty) { client.presenceDirty = false; refreshPresence(client); }
+      }
+    });
+  };
   const refresh = (client, upgradeUser) => {
     if (client.refreshing) { client.dirty = true; return; }
     client.refreshing = true;
@@ -62,6 +105,7 @@ export function createChatLive({ origin, authorize, load, command, checkUpgrade 
         // this upgrade. Later deliveries always revalidate the original session.
         const user = upgradeUser || await userFor(client);
         send(client, { type: 'snapshot', data: await load(client.topic, user) });
+        await sendPresence(client, user);
       } finally {
         client.refreshing = false;
         if (client.dirty) { client.dirty = false; refresh(client); }
@@ -77,23 +121,33 @@ export function createChatLive({ origin, authorize, load, command, checkUpgrade 
     }
   };
   wss.on('connection', (ws, request, ticket, upgradeUser) => {
-    const client = { ws, ...ticket, queued: 0, queue: Promise.resolve(), alive: true };
+    const client = { ws, ...ticket, queued: 0, queue: Promise.resolve(), alive: true, active: false };
     clients.add(client);
     const expiry = setTimeout(() => ws.close(4000, 'Renew session'), lifetimeMs);
     expiry.unref?.();
     ws.on('error', () => ws.terminate());
     ws.on('pong', () => { client.alive = true; });
-    ws.on('close', () => { clearTimeout(expiry); clients.delete(client); });
-    send(client, { type: 'ready' }); // Upgrade already revalidated this session.
+    ws.on('close', () => { clearTimeout(expiry); clients.delete(client); unwatch(client); presence.update(client, false); });
+    send(client, { type: 'ready', presence: true }); // Upgrade already revalidated this session.
     ws.on('message', (bytes, binary) => {
       let message;
       try {
         spend(client.uid, 'frames', 60, 60000);
         if (binary) throw new AppError('Tin nhắn không hợp lệ.', 400);
-        message = frame.parse(JSON.parse(bytes.toString()));
+        const value = JSON.parse(bytes.toString());
+        message = value?.type === 'presence' ? presenceFrame.parse(value) : frame.parse(value);
       } catch (error) {
         report(client, error instanceof AppError ? error : new AppError('Tin nhắn không hợp lệ.', 400));
         if (error.status === 429) ws.close(1008, 'Rate limited');
+        return;
+      }
+      if (message.type === 'presence') {
+        enqueue(client, async () => {
+          if (client.active === message.active) return;
+          spend(client.uid, 'presence', 30, 60000);
+          await userFor(client);
+          if (client.ws.readyState === WebSocket.OPEN) presence.update(client, message.active);
+        });
         return;
       }
       enqueue(client, async () => {
@@ -117,6 +171,7 @@ export function createChatLive({ origin, authorize, load, command, checkUpgrade 
   });
   const heartbeat = setInterval(() => {
     prune();
+    presence.prune();
     for (const client of clients) {
       if (!client.alive) { client.ws.terminate(); continue; }
       client.alive = false;
@@ -170,6 +225,7 @@ export function createChatLive({ origin, authorize, load, command, checkUpgrade 
     close() {
       clearInterval(heartbeat);
       tickets.clear(); budgets.clear();
+      presence.close(); watchers.clear();
       for (const client of clients) client.ws.terminate();
       clients.clear();
       wss.close();

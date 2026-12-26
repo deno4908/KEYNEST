@@ -71,8 +71,8 @@ test('buyer and seller chat over the real WebSocket proxy without polling and re
     await page.getByRole('button', { name: 'Chat với người bán', exact: true }).click();
     await sellerPage.getByRole('button', { name: 'Chat', exact: true }).first().click();
     const buyerDialog = page.getByRole('dialog'), sellerDialog = sellerPage.getByRole('dialog');
-    await expect(buyerDialog.getByRole('status')).toHaveText('Đã kết nối chat trực tiếp');
-    await expect(sellerDialog.getByRole('status')).toHaveText('Đã kết nối chat trực tiếp');
+    await expect(buyerDialog.getByRole('status')).toHaveText('Đang hoạt động');
+    await expect(sellerDialog.getByRole('status')).toHaveText('Đang hoạt động');
     await buyerDialog.getByRole('textbox', { name: 'Tin nhắn', exact: true }).fill('Buyer live message');
     await buyerDialog.getByRole('button', { name: 'Gửi tin nhắn', exact: true }).click();
     await expect(sellerDialog.getByRole('log')).toContainText('Buyer live message');

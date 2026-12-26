@@ -13,6 +13,7 @@ async function inboxPage(page: Page) {
     participants: { customer: { name: 'Minh Anh' }, seller: { name: 'Deno Shop' } }, can_request: false, dispute: null,
     messages: [{ id: old, body: initialAlert.preview, role: 'seller', created_at: now }] };
   const receipts: string[][] = [], sockets = new Map<string, WebSocketRoute>(), pending: string[] = [];
+  const activity: { topic: string; active: boolean }[] = [];
   await page.addInitScript(() => localStorage.setItem('kn-academic-notice-dismissed-v1', '1'));
   await page.route('**/api/**', async route => {
     const request = route.request(), url = new URL(request.url()), path = url.pathname.slice(4);
@@ -36,12 +37,13 @@ async function inboxPage(page: Page) {
   });
   await page.routeWebSocket('**/api/chat/live', socket => {
     const topic = pending.shift()!; sockets.set(topic, socket);
-    socket.send(JSON.stringify({ type: 'ready' }));
+    socket.onMessage(raw => { const message = JSON.parse(String(raw)); if (message.type === 'presence') activity.push({ topic, active: message.active }); });
+    socket.send(JSON.stringify({ type: 'ready', presence: true }));
   });
   await page.goto('/messages');
   await expect.poll(() => sockets.has('inbox')).toBe(true);
   await expect(page.getByRole('heading', { name: 'Tin nhắn.', exact: true })).toBeVisible();
-  return { chat, receipts, sockets, staleCount() {
+  return { chat, receipts, sockets, activity, staleCount() {
     // A slow pre-receipt delivery can have the same newest notification date.
     sockets.get('inbox')!.send(JSON.stringify({ type: 'snapshot', data: { ...inbox, loaded_at: '2020-01-01T00:00:00Z', unread_count: 9 } }));
   }, async incoming(body: string) {
@@ -54,6 +56,51 @@ async function inboxPage(page: Page) {
     return id;
   } };
 }
+
+test('chat shows peer online status, last active time, and removes the online dot on disconnect', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const fixture = await inboxPage(page);
+  await page.getByRole('button', { name: /Mở chat với Deno Shop/ }).click();
+  const chat = page.locator('.order-chat-inline');
+  await expect(chat).toBeVisible();
+  await expect.poll(() => fixture.sockets.has(`product:${fixture.chat}`)).toBe(true);
+  const socket = fixture.sockets.get(`product:${fixture.chat}`)!;
+  await expect.poll(() => fixture.activity.some(row => row.topic === `product:${fixture.chat}` && row.active)).toBe(true);
+  await page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, value: true }); document.dispatchEvent(new Event('visibilitychange')); });
+  await expect.poll(() => fixture.activity.filter(row => row.topic === `product:${fixture.chat}`).at(-1)?.active).toBe(false);
+  await page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, value: false }); document.dispatchEvent(new Event('visibilitychange')); });
+  await expect.poll(() => fixture.activity.filter(row => row.topic === `product:${fixture.chat}`).at(-1)?.active).toBe(true);
+  const presence = (seller: { online: boolean; last_seen_at: string | null }, topic = `product:${fixture.chat}`) =>
+    socket.send(JSON.stringify({ type: 'presence', topic, data: { observed_at: new Date().toISOString(),
+      customer: { online: true, last_seen_at: null }, seller } }));
+  presence({ online: false, last_seen_at: null });
+  await expect(chat.getByRole('status')).toHaveText('Hiện không hoạt động');
+  await expect(chat.locator('.order-chat-peer-online')).toHaveCount(0);
+  presence({ online: true, last_seen_at: null });
+  await expect(chat.getByRole('status')).toHaveText('Đang hoạt động');
+  await expect(chat.locator('.order-chat-peer-online')).toBeVisible();
+  presence({ online: false, last_seen_at: null }, `product:${crypto.randomUUID()}`);
+  await expect(chat.getByRole('status')).toHaveText('Đang hoạt động');
+  await page.screenshot({ path: info.outputPath('seller-online-desktop.png') });
+  presence({ online: false, last_seen_at: new Date(Date.now() - 10 * 60000).toISOString() });
+  await expect(chat.getByRole('status')).toHaveText('Hoạt động 10 phút trước');
+  await expect(chat.locator('.order-chat-peer-online')).toHaveCount(0);
+  presence({ online: true, last_seen_at: null });
+  await expect(chat.locator('.order-chat-peer-online')).toBeVisible();
+  socket.close();
+  await expect(chat.locator('.order-chat-peer-online')).toHaveCount(0);
+  await page.setViewportSize({ width: 320, height: 740 });
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  await expect.poll(() => fixture.sockets.get(`product:${fixture.chat}`) !== socket).toBe(true);
+  fixture.sockets.get(`product:${fixture.chat}`)!.send(JSON.stringify({ type: 'presence', topic: `product:${fixture.chat}`,
+    data: { observed_at: new Date().toISOString(), seller: { online: true, last_seen_at: null }, customer: { online: false, last_seen_at: null } } }));
+  await expect(dialog.getByRole('status')).toHaveText('Đang hoạt động');
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath('seller-online-mobile.png') });
+});
 
 test('rate-limit notices do not duplicate action errors or overlap incoming chat popups', async ({ page }, info) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });

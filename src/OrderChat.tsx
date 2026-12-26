@@ -6,6 +6,7 @@ import { Modal, useStore } from "./App";
 import { ArrowDown, ArrowLeft, Check, ChevronDown, Clock3, Copy, FileText, Headphones, ImagePlus, Info, LoaderCircle, MessageCircle, Package, Paperclip, RotateCcw, Search, Send, ShieldCheck, Smile, Sparkles, Wallet, X } from 'lucide-react';
 import './order-chat.css';
 import { useChatLive } from "./useChatLive";
+import { ChatPresenceStatus } from './ChatPresence';
 import { ChatAttachment } from './ChatAttachment';
 import { Avatar } from './Avatar';
 import { ChatTradeWarning } from './ChatTradeWarning';
@@ -373,9 +374,9 @@ export function OrderChat({
       className={`order-chat-modal${requesting ? ' order-chat-refund' : ''}${viewport && viewport.height < 560 ? ' order-chat-compact' : ''}${viewport?.keyboard ? ' order-chat-keyboard-open' : ''}`}
       style={viewport ? { '--order-chat-height': `${viewport.height}px`, '--order-chat-top': `${viewport.top}px` } as CSSProperties : undefined}
       title={<span className="order-chat-heading">
-        {requesting ? <span className="order-chat-heading-icon" aria-hidden="true"><RotateCcw size={23} /></span> : <Avatar name={peer.name} url={peer.avatar_url} className="order-chat-heading-icon order-chat-heading-avatar" />}
+        {requesting ? <span className="order-chat-heading-icon" aria-hidden="true"><RotateCcw size={23} /></span> : <span className="order-chat-peer-avatar"><Avatar name={peer.name} url={peer.avatar_url} className="order-chat-heading-icon order-chat-heading-avatar" />{live.connected && live.presence?.[viewerRole === 'seller' ? 'customer' : 'seller']?.online && <span className="order-chat-peer-online" aria-hidden="true" />}</span>}
         <span className="order-chat-heading-copy"><span>{requesting ? viewerRole === 'seller' ? 'Hoàn tiền cho người mua' : 'Yêu cầu hoàn tiền' : readOnly ? 'Theo dõi cuộc trò chuyện' : peer.name}</span>
-          <small className={`order-chat-connection${live.connected ? ' is-connected' : ''}`} role="status"><span aria-hidden="true" />{live.connected ? 'Đã kết nối chat trực tiếp' : 'Đang kết nối lại chat…'}</small>
+          <ChatPresenceStatus connected={live.connected} presence={live.presence} seller={viewerRole !== 'seller'} />
         </span>
       </span>}
       actions={!requesting && <div className="order-chat-toolbar-actions">

@@ -114,6 +114,16 @@ test('real HTTP authentication and bidirectional order/support WebSocket deliver
     assert.deepEqual((await request(`/order-chat/${itemId}`, undefined, sellerSession.cookie)).data.participants, expected);
     assert.equal(snapshot(buyerStream).seller_name, 'Current shop');
   });
+  await t.test('authenticated conversation presence shows the actual counterparty without leaking user IDs', async () => {
+    sellerStream.ws.send(JSON.stringify({ type: 'presence', active: true }));
+    buyerStream.ws.send(JSON.stringify({ type: 'presence', active: true }));
+    const incoming = await buyerStream.wait(message => message.type === 'presence' && message.data.seller.online);
+    await sellerStream.wait(message => message.type === 'presence' && message.data.customer.online);
+    assert.equal(incoming.topic, `order:${itemId}`);
+    assert.deepEqual(Object.keys(incoming.data.seller).sort(), ['last_seen_at', 'online']);
+    assert.ok(!JSON.stringify(incoming.data).includes(seller.id));
+    assert.ok(!JSON.stringify(incoming.data).includes(buyer.id));
+  });
   await t.test('tickets are single-use and upgrades check Origin independently', async () => {
     const ticket = await issue(`order:${itemId}`, buyerSession.cookie);
     const url = `${base.replace('http:', 'ws:')}/api/chat/live`;

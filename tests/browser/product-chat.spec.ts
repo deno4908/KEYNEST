@@ -42,7 +42,7 @@ test('customers chat before purchase, sellers reply in their inbox, and QR image
     await expect(dialog.getByRole('note')).toContainText('Chỉ thanh toán qua KEYNEST');
     await expect(dialog.getByRole('note')).not.toContainText('QR');
     await expect(dialog.getByRole('button', { name: 'Yêu cầu hoàn tiền', exact: true })).toHaveCount(0);
-    await expect(dialog.getByRole('status')).toHaveText('Đã kết nối chat trực tiếp');
+    await expect(dialog.getByRole('status')).toHaveText('Hiện không hoạt động');
     await dialog.getByRole('textbox', { name: 'Tin nhắn', exact: true }).fill('Mình muốn tư vấn trước khi mua');
     await dialog.getByRole('button', { name: 'Gửi tin nhắn', exact: true }).click();
     await expect(dialog.getByRole('log')).toContainText('Mình muốn tư vấn trước khi mua');
@@ -59,14 +59,18 @@ test('customers chat before purchase, sellers reply in their inbox, and QR image
     await sellerPage.screenshot({ path: info.outputPath('seller-incoming-chat-popup.png') });
     await popup.getByRole('button', { name: 'Mở trò chuyện', exact: true }).click();
     const merchant = sellerPage.getByRole('dialog');
-    await expect(merchant.getByRole('status')).toHaveText('Đã kết nối chat trực tiếp');
+    await expect(merchant.getByRole('status')).toHaveText('Đang hoạt động');
+    await expect(dialog.getByRole('status')).toHaveText('Đang hoạt động');
     await merchant.getByRole('textbox', { name: 'Tin nhắn', exact: true }).fill('Bạn đặt mua qua KEYNEST nhé');
     await merchant.getByRole('button', { name: 'Gửi tin nhắn', exact: true }).click();
     await expect(dialog.getByRole('log')).toContainText('Bạn đặt mua qua KEYNEST nhé');
     await expect(page.locator('.chat-alert')).toHaveCount(0);
     const normal = await sharp({ create: { width: 80, height: 50, channels: 3, background: '#deb69a' } }).png().toBuffer();
     await dialog.getByLabel('Chọn ảnh đính kèm', { exact: true }).setInputFiles({ name: 'san-pham.png', mimeType: 'image/png', buffer: normal });
+    const uploaded = page.waitForResponse(response => response.request().method() === 'POST' && /\/api\/thread-chat\/[^/]+\/attachments\//.test(response.url()));
     await dialog.getByRole('button', { name: 'Gửi tin nhắn', exact: true }).click();
+    expect((await uploaded).status()).toBe(201);
+    await expect(dialog.getByLabel('Tệp chờ gửi', { exact: true })).toHaveCount(0, { timeout: 30000 });
     await expect(merchant.getByRole('log').getByRole('img', { name: 'san-pham.webp', exact: true })).toBeVisible({ timeout: 20000 });
     const qr = await QRCode.toBuffer('https://example.test/do-not-open', { width: 250 });
     await dialog.getByRole('textbox', { name: 'Tin nhắn', exact: true }).fill('Bản nháp cần giữ');

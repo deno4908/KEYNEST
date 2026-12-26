@@ -3,6 +3,8 @@ import { api, ApiError } from './api';
 import { publishDataChange } from './dataChanges';
 
 type Pending = { resolve: () => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> };
+export type ChatPeerPresence = { online: boolean; last_seen_at: string | null };
+export type ChatPresence = { customer?: ChatPeerPresence; seller?: ChatPeerPresence; observed_at: string; receivedAt: number };
 
 // Ticket issuance supplies authenticated history before the socket connects.
 // Socket snapshots catch up after Upgrade/reconnection and subsequent changes.
@@ -10,14 +12,16 @@ type Pending = { resolve: () => void; reject: (error: Error) => void; timer: Ret
 export function useChatLive<T>(topic: string | null, owner: string | undefined,
   receive: (data: T) => void, report: (message: string) => void) {
   const [connected, setConnected] = useState(false);
+  const [presence, setPresence] = useState<{ topic: string; owner: string; value: ChatPresence } | null>(null);
   const latest = useRef({ receive, report });
   latest.current = { receive, report };
   const transport = useRef<{ ws: WebSocket; pending: Map<string, Pending> } | null>(null);
   const retryNow = useRef<() => void>(() => {});
   useEffect(() => {
     setConnected(false);
+    setPresence(null);
     if (!topic || !owner) return;
-    let stopped = false, attempt = 0, lastPacket = 0, retryAt = 0;
+    let stopped = false, attempt = 0, lastPacket = 0, retryAt = 0, presenceEnabled = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let handshake: ReturnType<typeof setTimeout> | undefined;
     let controller: AbortController | undefined;
@@ -56,8 +60,15 @@ export function useChatLive<T>(topic: string | null, owner: string | undefined,
         const url = new URL('/api/chat/live', window.location.href);
         url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
         const ws = new WebSocket(url, ['keynest-chat', `ticket.${ticket}`]);
+        presenceEnabled = false;
+        const activity = () => {
+          if (presenceEnabled && !stopped && transport.current?.ws === ws && ws.readyState === WebSocket.OPEN) {
+            try { ws.send(JSON.stringify({ type: 'presence', active: !document.hidden })); } catch { /* Closing sockets reconnect below. */ }
+          }
+        };
         const pending = new Map<string, Pending>();
         transport.current = { ws, pending };
+        ws.onopen = activity;
         lastPacket = Date.now();
         handshake = setTimeout(() => { if (transport.current?.ws === ws) disconnect(); }, 8000);
         ws.onmessage = event => {
@@ -65,6 +76,7 @@ export function useChatLive<T>(topic: string | null, owner: string | undefined,
           lastPacket = Date.now();
           try {
             const message = JSON.parse(event.data);
+            if (message.type === 'ready' && message.presence === true) { presenceEnabled = true; activity(); }
             if (message.type === 'ready' && Object.hasOwn(response, 'initial')) {
               clearTimeout(handshake); attempt = 0; setConnected(true);
             } else if (message.type === 'snapshot') {
@@ -72,6 +84,16 @@ export function useChatLive<T>(topic: string | null, owner: string | undefined,
               attempt = 0;
               setConnected(true);
               latest.current.receive(message.data as T);
+            } else if (message.type === 'presence' && message.topic === topic && message.data && typeof message.data.observed_at === 'string'
+              && Number.isFinite(Date.parse(message.data.observed_at))) {
+              const value: ChatPresence = { observed_at: message.data.observed_at, receivedAt: Date.now() };
+              for (const role of ['customer', 'seller'] as const) {
+                const peer = message.data[role];
+                if (peer && typeof peer.online === 'boolean' && (peer.last_seen_at === null ||
+                  (typeof peer.last_seen_at === 'string' && Number.isFinite(Date.parse(peer.last_seen_at)))))
+                  value[role] = { online: peer.online, last_seen_at: peer.last_seen_at };
+              }
+              setPresence({ topic, owner, value });
             } else if (message.type === 'result' || message.type === 'error') {
               const request = pending.get(message.id);
               if (request) {
@@ -91,6 +113,7 @@ export function useChatLive<T>(topic: string | null, owner: string | undefined,
           if (stopped || transport.current?.ws !== ws) return;
           clearTimeout(handshake);
           setConnected(false);
+          setPresence(null);
           failPending('Kết nối bị ngắt trước khi nhận xác nhận. Kiểm tra tin nhắn sau khi kết nối lại.');
           transport.current = null;
           schedule(event.code === 4000);
@@ -108,7 +131,7 @@ export function useChatLive<T>(topic: string | null, owner: string | undefined,
       clearTimeout(requestTimeout); clearTimeout(handshake);
       const current = transport.current;
       failPending('Kết nối bị ngắt trước khi nhận xác nhận. Kiểm tra tin nhắn sau khi kết nối lại.');
-      transport.current = null; setConnected(false);
+      transport.current = null; setConnected(false); setPresence(null);
       current?.ws.close();
       schedule(true);
     };
@@ -120,6 +143,13 @@ export function useChatLive<T>(topic: string | null, owner: string | undefined,
       if (!transport.current) { clearTimeout(retry); void open(); }
     };
     const offline = () => { disconnect(); };
+    const visibility = () => {
+      const ws = transport.current?.ws;
+      if (presenceEnabled && ws?.readyState === WebSocket.OPEN) {
+        try { ws.send(JSON.stringify({ type: 'presence', active: !document.hidden })); } catch { /* onclose reconnects. */ }
+      }
+      resume();
+    };
     const watch = setInterval(() => {
       if (!document.hidden && transport.current && Date.now() - lastPacket > 45000) disconnect();
     }, 5000);
@@ -134,6 +164,7 @@ export function useChatLive<T>(topic: string | null, owner: string | undefined,
         transport.current?.ws.close();
         transport.current = null;
         setConnected(false);
+        setPresence(null);
       }
     };
     void open();
@@ -141,7 +172,7 @@ export function useChatLive<T>(topic: string | null, owner: string | undefined,
     window.addEventListener('offline', offline);
     window.addEventListener('focus', resume);
     window.addEventListener('keynest:data-changed', sessionChanged);
-    document.addEventListener('visibilitychange', resume);
+    document.addEventListener('visibilitychange', visibility);
     return () => {
       stopped = true;
       retryNow.current = () => {};
@@ -155,7 +186,7 @@ export function useChatLive<T>(topic: string | null, owner: string | undefined,
       window.removeEventListener('offline', offline);
       window.removeEventListener('focus', resume);
       window.removeEventListener('keynest:data-changed', sessionChanged);
-      document.removeEventListener('visibilitychange', resume);
+      document.removeEventListener('visibilitychange', visibility);
     };
   }, [topic, owner]);
   const send = useCallback((input: unknown) => new Promise<void>((resolve, reject) => {
@@ -178,5 +209,5 @@ export function useChatLive<T>(topic: string | null, owner: string | undefined,
     }
   }), []);
   const reconnect = useCallback(() => retryNow.current(), []);
-  return { connected, send, reconnect };
+  return { connected, send, reconnect, presence: presence?.topic === topic && presence.owner === owner ? presence.value : null };
 }

@@ -331,6 +331,13 @@ export const chatLive = createChatLive({
       json(body) { reject(new AppError(body.error, this.statusCode)); } };
     void auth(request, response, error => error ? reject(error) : resolveUser(request.user));
   }),
+  async presencePeers(topic, user) {
+    if (!/^(order|product|thread):/.test(topic)) return null;
+    const [customer, seller] = await chatRecipients(store, topic);
+    if (!customer || !seller || (user.role !== 'admin' && user.id !== customer && user.id !== seller))
+      throw new AppError('Không có quyền xem trạng thái cuộc trò chuyện.', 403);
+    return { customer, seller };
+  },
   async load(topic, user) {
     if (topic === 'inbox') return chatInbox(store, operations, user.id);
     if (topic.startsWith('thread:')) return threadConversation(store, user.id, topic.slice(7));
