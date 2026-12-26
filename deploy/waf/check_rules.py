@@ -86,7 +86,7 @@ def isolated(rules, modules, base=None, before=None, upload_limits=False):
         config.write_text(''.join(f'load_module "{module}";\n' for module in modules)
                           + f'pid "{work / "nginx.pid"}";\nerror_log "{work / "error.log"}";\n'
                           + f'events {{ worker_connections 64; }}\nhttp {{ access_log off; client_body_temp_path "{work / "body"}"; '
-                          + f'server {{ listen 127.0.0.1:{port}; client_max_body_size 9m; '
+                          + f'server {{ listen 127.0.0.1:{port}; client_max_body_size 9m; client_body_buffer_size 9m; '
                           + f'modsecurity on; modsecurity_rules_file "{root}"; '
                           + f'location / {{ proxy_pass http://127.0.0.1:{backend.server_port}; '
                           + (upload_location(f'proxy_pass http://127.0.0.1:{backend.server_port};') if upload_limits else '')

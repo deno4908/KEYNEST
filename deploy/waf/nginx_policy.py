@@ -58,6 +58,16 @@ def managed_inline(text):
     check(nodes(text))
 
 
+def require_upload_context(text):
+    locations = [node for node in walk(nodes(text)) if node['args'] == ['location', '~*', UPLOAD_PATTERN]]
+    if len(locations) != 1 or text.count(UPLOAD_MARKER) != 1:
+        raise ValueError('MANAGED_UPLOAD_CONTEXT_REQUIRES_REVIEW')
+    children = [node['args'] for node in locations[0]['children']]
+    if ['client_max_body_size', str(UPLOAD_BYTES)] not in children or ['modsecurity_rules', UPLOAD_LIMITS] not in children:
+        raise ValueError('MANAGED_UPLOAD_LIMIT_REQUIRES_REVIEW')
+    managed_inline(text)
+
+
 def upload_location(proxy):
     return ('\n    ' + UPLOAD_MARKER + '\n    location ~* "' + UPLOAD_PATTERN + '" {\n'
             + f'        client_max_body_size {UPLOAD_BYTES};\n'
@@ -107,7 +117,7 @@ def plan_uploads(files, main):
         raise ValueError('SITE_OUTSIDE_NGINX')
     text = files[site]
     if UPLOAD_MARKER in text:
-        managed_inline(text)
+        require_upload_context(text)
         return {}, expand(files[main], files, prefix, (main,))
     # Prefer the longest literal prefix proxy; don't compete with an existing
     # regex or nested location and don't copy rewrites into another context.
@@ -152,7 +162,7 @@ def plan_uploads(files, main):
 def replace_rules_root(text, original, candidate):
     edits = []
     for node in walk(nodes(text)):
-        if node['args'] == ['modsecurity_rules_file', str(original)]:
+        if node['args'][:1] == ['modsecurity_rules_file'] and len(node['args']) == 2 and Path(node['args'][1]).resolve() == Path(original).resolve():
             edits.append((node['start'], node['end'], f'modsecurity_rules_file "{candidate}";'))
     if not edits:
         raise ValueError('CANDIDATE_WAF_ROOT_NOT_FOUND')

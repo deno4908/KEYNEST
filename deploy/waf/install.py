@@ -17,7 +17,7 @@ import urllib.error
 import urllib.request
 
 from check_rules import diagnose, modules_from_dump, verify
-from nginx_policy import managed_inline, plan_uploads, replace_rules_root
+from nginx_policy import managed_inline, plan_uploads, replace_rules_root, require_upload_context
 
 DESTINATION = Path('/etc/nginx/keynest-waf/keynest-rules.conf')
 BEFORE = DESTINATION.with_name('keynest-before.conf')
@@ -92,13 +92,13 @@ def atomic(path, content, mode):
             Path(name).unlink()
 
 
-def local_status(path):
+def local_status(path, body=None, headers=None):
     # Loopback only. The production origin certificate can use a private CA;
     # this is a local health probe, not a certificate/TLS validation claim.
     context = ssl._create_unverified_context()
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=context))
-    request = urllib.request.Request('https://127.0.0.1' + path,
-                                    headers={'Host': 'keynest.store', 'User-Agent': 'Mozilla/5.0 KEYNEST-Local-WAF-Check'})
+    request = urllib.request.Request('https://127.0.0.1' + path, data=body,
+                                    headers={'Host': 'keynest.store', 'User-Agent': 'Mozilla/5.0 KEYNEST-Local-WAF-Check', **(headers or {})})
     try:
         with opener.open(request, timeout=10) as response:
             response.read(4096)
@@ -106,6 +106,13 @@ def local_status(path):
     except urllib.error.HTTPError as response:
         response.close()
         return response.code
+
+
+def upload_auth_guard():
+    # No credentials: the backend must reject before buffering/reserving files.
+    path = '/api/thread-chat/11111111-1111-4111-8111-111111111111/attachments/22222222-2222-4222-8222-222222222222'
+    return local_status(path, b'synthetic-file', {'Origin': 'https://keynest.store', 'X-App-Request': 'keynest',
+                        'Content-Type': 'application/octet-stream', 'X-File-Name': 'fixture.txt'}) == 401
 
 
 def install(diagnostic=False):
@@ -146,7 +153,8 @@ def install(diagnostic=False):
         original = root.read_bytes()
         if MARKER.encode() in original or DESTINATION in files:
             if original.count(MARKER.encode()) == 1 and INCLUDE.encode() in original and DESTINATION.read_bytes() == source and BEFORE.read_bytes() == before_source:
-                if local_status('/api/health') != 200 or local_status('/server/keynest-waf-probe.txt') != 403:
+                require_upload_context(dump)
+                if local_status('/api/health') != 200 or local_status('/server/keynest-waf-probe.txt') != 403 or not upload_auth_guard():
                     raise ValueError('WEB_HEALTH_NOT_READY')
                 print('KEYNEST_CUSTOM_WAF_ALREADY_READY', flush=True)
                 return
@@ -205,13 +213,13 @@ def install(diagnostic=False):
             run(['nginx', '-t'])
             run(['systemctl', 'reload', 'nginx'])
             for _ in range(10):
-                if local_status('/api/health') == 200 and local_status('/server/keynest-waf-probe.txt') == 403:
+                if local_status('/api/health') == 200 and local_status('/server/keynest-waf-probe.txt') == 403 and upload_auth_guard():
                     break
                 time.sleep(.2)
             else:
                 raise ValueError('POST_RELOAD_CHECK_FAILED')
             print('KEYNEST_CUSTOM_WAF_READY=' + json.dumps({'rules': len(ids), 'engine': 'On', 'crs_preserved': True,
-                'sha256': hashlib.sha256(source).hexdigest()}), flush=True)
+                'sha256': hashlib.sha256(source).hexdigest(), 'upload_auth_guard_preserved': True}), flush=True)
             print('Private rollback: bash ' + str(backup / 'rollback.sh'), flush=True)
         except Exception:
             if modified:
