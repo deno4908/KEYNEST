@@ -179,7 +179,7 @@ export function AccountPage({ logout }: { logout: () => void }) {
             ))}
             <span className="member-nav-label">MUA SẮM</span>
             <Link to="/notifications"><Bell size={18} /> Hộp thông báo <ChevronRight size={14} /></Link>
-            <Link to="/messages"><MessageCircle size={18} /> Tin nhắn với người bán <ChevronRight size={14} /></Link>
+            <Link to="/messages"><MessageCircle size={18} /> Tin nhắn <ChevronRight size={14} /></Link>
             <Link to="/orders">
               <Package size={18} />
               Đơn hàng của tôi

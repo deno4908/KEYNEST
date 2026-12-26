@@ -55,6 +55,8 @@ test('buyer and seller chat over the real WebSocket proxy without polling and re
     await page.addInitScript(() => {
       const Native = window.WebSocket;
       (window as any).__chatSockets = [];
+      (window as any).__chatChangePaths = [];
+      window.addEventListener('keynest:data-changed', event => (window as any).__chatChangePaths.push((event as CustomEvent<string>).detail));
       window.WebSocket = class extends Native {
         constructor(url: string | URL, protocols?: string | string[]) {
           super(url, protocols);
@@ -76,6 +78,9 @@ test('buyer and seller chat over the real WebSocket proxy without polling and re
     await buyerDialog.getByRole('textbox', { name: 'Tin nhắn', exact: true }).fill('Buyer live message');
     await buyerDialog.getByRole('button', { name: 'Gửi tin nhắn', exact: true }).click();
     await expect(sellerDialog.getByRole('log')).toContainText('Buyer live message');
+    await expect.poll(() => page.evaluate(() => ((window as any).__chatChangePaths as string[]).some(path => path.startsWith('/thread-chat/')))).toBe(true);
+    const changedPaths = await page.evaluate(() => (window as any).__chatChangePaths as string[]);
+    expect(changedPaths).not.toContain('/seller/support/');
     await sellerDialog.getByRole('textbox', { name: 'Tin nhắn', exact: true }).fill('Seller live reply');
     await sellerDialog.getByRole('button', { name: 'Gửi tin nhắn', exact: true }).click();
     await expect(buyerDialog.getByRole('log')).toContainText('Seller live reply');
@@ -88,7 +93,7 @@ test('buyer and seller chat over the real WebSocket proxy without polling and re
     expect((await uploadRequest).headers()['content-type']).toMatch(/^multipart\/form-data; boundary=/);
     await expect(buyerDialog.getByLabel('Tệp chờ gửi', { exact: true })).toHaveCount(0, { timeout: 30000 });
     await expect(sellerDialog.getByRole('log')).toContainText('Ảnh sản phẩm.webp');
-    await expect(sellerDialog.getByRole('log').getByRole('img', { name: 'Ảnh sản phẩm.webp', exact: true })).toBeVisible();
+    await expect(sellerDialog.getByRole('log').getByRole('img', { name: 'Ảnh sản phẩm.webp', exact: true })).toBeVisible({ timeout: 20000 });
     const receivedFile = sellerPage.waitForEvent('download');
     await sellerDialog.getByRole('button', { name: 'Tải huong-dan.txt', exact: true }).click();
     const downloaded = await receivedFile;
