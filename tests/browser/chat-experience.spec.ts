@@ -102,6 +102,42 @@ test('chat shows peer online status, last active time, and removes the online do
   await page.screenshot({ path: info.outputPath('seller-online-mobile.png') });
 });
 
+test('emoji picker stays fully clickable inside the desktop chat pane and narrow phone dialog', async ({ page }, info) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await inboxPage(page);
+  await page.getByRole('button', { name: /Mở chat với Deno Shop/ }).click();
+  for (const width of [1440, 1280, 1024, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    const chat = page.locator('.order-chat-main');
+    const draft = chat.getByRole('textbox', { name: 'Tin nhắn', exact: true });
+    await draft.fill('');
+    await chat.getByRole('button', { name: 'Chọn biểu cảm', exact: true }).click();
+    const picker = chat.getByRole('group', { name: 'Biểu cảm', exact: true });
+    await expect(picker.getByRole('button')).toHaveCount(8);
+    const geometry = await picker.evaluate(element => {
+      const box = element.getBoundingClientRect(), parent = element.closest('.order-chat-main')!.getBoundingClientRect();
+      return { left: box.left, right: box.right, top: box.top, bottom: box.bottom,
+        minX: Math.max(0, parent.left), maxX: Math.min(innerWidth, parent.right),
+        minY: Math.max(0, parent.top), maxY: Math.min(innerHeight, parent.bottom),
+        clickable: [...element.querySelectorAll('button')].every(button => {
+          const rect = button.getBoundingClientRect();
+          const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+          return hit !== null && button.contains(hit);
+        }) };
+    });
+    expect(geometry.left).toBeGreaterThanOrEqual(geometry.minX);
+    expect(geometry.right).toBeLessThanOrEqual(geometry.maxX);
+    expect(geometry.top).toBeGreaterThanOrEqual(geometry.minY);
+    expect(geometry.bottom).toBeLessThanOrEqual(geometry.maxY);
+    expect(geometry.clickable).toBe(true);
+    if (width === 1440 || width === 320) await page.screenshot({ path: info.outputPath(`emoji-picker-${width}.png`) });
+    await picker.getByRole('button', { name: 'Chèn 🤝', exact: true }).click();
+    await expect(draft).toHaveValue('🤝');
+    await expect(picker).toHaveCount(0);
+  }
+});
+
 test('rate-limit notices do not duplicate action errors or overlap incoming chat popups', async ({ page }, info) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.route('**/api/wallet', route => route.fulfill({ json: { balance: 0, ledger: [], payments: [] } }));

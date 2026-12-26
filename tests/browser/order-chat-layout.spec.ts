@@ -128,6 +128,13 @@ test('order chat shows order context, searches history and sends a composed draf
   await dialog.getByRole('button', { name: 'Hướng dẫn sử dụng', exact: true }).click();
   await expect(draft).toHaveValue('Mình đã nhận được sản phẩm.\nShop hướng dẫn mình cách sử dụng sản phẩm này nhé.');
   await dialog.getByRole('button', { name: 'Chọn biểu cảm', exact: true }).click();
+  expect(await dialog.getByRole('group', { name: 'Biểu cảm', exact: true }).evaluate(picker => {
+    const box = picker.getBoundingClientRect(), parent = picker.closest('.order-chat-main')!.getBoundingClientRect();
+    return box.left >= parent.left && box.right <= parent.right && [...picker.querySelectorAll('button')].every(button => {
+      const rect = button.getBoundingClientRect(), hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      return hit !== null && button.contains(hit);
+    });
+  })).toBe(true);
   await dialog.getByRole('button', { name: 'Chèn 👍', exact: true }).click();
   await expect(draft).toHaveValue(/nhé\.👍$/);
   await dialog.getByRole('button', { name: 'Chọn biểu cảm', exact: true }).click();

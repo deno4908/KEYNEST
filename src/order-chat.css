@@ -93,7 +93,7 @@
 .order-chat-composer-footer > span { margin-left:auto; font-size:9px; font-variant-numeric:tabular-nums; }
 .order-chat-composer-footer > span.is-near-limit { color:#efb08e; }
 .order-chat-emoji-wrap { position:relative; }
-.order-chat-emoji-picker { position:absolute; bottom:38px; left:0; z-index:2; display:grid; grid-template-columns:repeat(4,36px); gap:3px; padding:8px; border:1px solid #474958; border-radius:12px; background:#252730; box-shadow:0 8px 32px #0006; }
+.order-chat-emoji-picker { position:absolute; bottom:38px; left:50%; transform:translateX(-50%); z-index:2; display:grid; grid-template-columns:repeat(4,36px); gap:3px; padding:8px; border:1px solid #474958; border-radius:12px; background:#252730; box-shadow:0 8px 32px #0006; }
 .order-chat-emoji-picker > button { display:grid; place-items:center; width:36px; height:36px; border:0; border-radius:6px; background:transparent; font-size:22px; cursor:pointer; }
 .order-chat-emoji-picker > button:hover { background:#ffffff13; }
 .order-chat-readonly { display:flex; align-items:center; gap:10px; margin:0; padding:15px 20px; border-top:1px solid #32343e; background:#20222a; color:#b1b5c4; font-size:11px; line-height:1.8; flex-shrink:0; }
